@@ -32,7 +32,7 @@ source "$(conda info --base)/etc/profile.d/conda.sh"
 # /scratch reaps by atime and gutted a TinyLM conda env between two runs —
 # __pycache__ survived, .py sources vanished, and the interpreter died at
 # startup. Caches are disposable; the env is not.
-mkdir -p "/scratch/${USER}/wmodel"
+mkdir -p "/scratch/${USER}/WModel"
 if [ ! -L "${HOME}/.cache" ]; then
     mkdir -p "/scratch/${USER}/.cache"
     [ -d "${HOME}/.cache" ] && mv "${HOME}/.cache" "/scratch/${USER}/.cache.bak" || true
@@ -59,6 +59,12 @@ if [ "${NEEDS_BUILD}" -eq 1 ]; then
 fi
 
 conda activate "${ENV_NAME}"
+
+# Force the env's Python to the front of PATH. `module load anaconda` prepends
+# base conda, which can shadow the env EVEN AFTER conda activate — so pip would
+# install into base instead. Learned on DiffMamba.
+export PATH="${HOME}/.conda/envs/${ENV_NAME}/bin:${PATH}"
+echo "python: $(which python)"
 
 # Driver on Explorer is 570.x -> cu128. A cu130 wheel imports cleanly and then
 # reports is_available() == False, silently wasting every GPU allocation.
