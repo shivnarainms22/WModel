@@ -55,9 +55,13 @@ Distilled from TinyLM, DiffMamba, and Parameter Golf. Each line cost hours once.
 **Hardware**
 - **No H100s** on the `gpu` partition — H200 (best, nodes d4052-4055) and A100 only.
   H100x4 exists solely on `sharing` (d4041).
-- The account has hit a **1-GPU-at-a-time quota**. Asking for more risks
-  `QOSMaxGRESPerJob` and a job that never schedules. Confirm current quota with
-  `sshare -u $USER` before requesting more than 1.
+- **The quota is 4 queued JOBS, not 4 simultaneous cards.** They run as GPUs free
+  up, possibly hours apart. So: request `--gres=gpu:a100:1` per job, never `:4`
+  (which blocks until four cards are free on one node). Never write work that
+  needs jobs running concurrently. Every job must be independently valuable — if
+  only one of four ever runs, it should still produce a usable result. Use
+  **job arrays**: `slurm/validation_gate_array.sbatch` runs one DMC task per
+  element.
 - `--gres=gpu:a100:1` draws a **40GB or 80GB** card at random. Size for 40GB and
   log the card at job start.
 - Never plain `--gres=gpu:1` — it can land on a V100 (sm_70), which torch
