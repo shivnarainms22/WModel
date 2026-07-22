@@ -1,0 +1,94 @@
+#!/bin/bash
+# One-time environment setup on Northeastern Explorer.
+#
+# RUN THIS INSIDE AN srun ALLOCATION, NOT ON THE LOGIN NODE:
+#
+#   srun --partition=short --time=1:00:00 --cpus-per-task=4 --mem=16G --pty bash
+#   bash ~/WModel/scripts/setup_cluster.sh
+#
+# The login node SIGKILLs processes that use too much RAM, and `conda create`
+# gets killed mid-extraction. That is not a hypothetical — it happened during
+# TinyLM setup.
+#
+# Idempotent: safe to re-run. It rebuilds the env if it is missing OR gutted.
+
+set -euo pipefail
+
+ENV_NAME="${ENV_NAME:-wmfd}"
+REPO_DIR="${REPO_DIR:-${HOME}/WModel}"
+
+echo "=== WModel cluster setup on $(hostname) ==="
+
+for init in /usr/share/lmod/lmod/init/bash /etc/profile.d/modules.sh \
+            /usr/share/Modules/init/bash /opt/apps/lmod/lmod/init/bash; do
+    [ -f "$init" ] && source "$init" && break
+done
+
+module load anaconda3/2024.06
+module load cuda/12.8.0
+source "$(conda info --base)/etc/profile.d/conda.sh"
+
+# Caches go to /scratch ($HOME quota is tight), but the ENV stays in $HOME.
+# /scratch reaps by atime and gutted a TinyLM conda env between two runs —
+# __pycache__ survived, .py sources vanished, and the interpreter died at
+# startup. Caches are disposable; the env is not.
+mkdir -p "/scratch/${USER}/wmodel"
+if [ ! -L "${HOME}/.cache" ]; then
+    mkdir -p "/scratch/${USER}/.cache"
+    [ -d "${HOME}/.cache" ] && mv "${HOME}/.cache" "/scratch/${USER}/.cache.bak" || true
+    ln -sfn "/scratch/${USER}/.cache" "${HOME}/.cache"
+    echo "relocated ~/.cache to /scratch"
+fi
+
+# Existence is not health: check the interpreter actually works before trusting
+# an env that already exists.
+NEEDS_BUILD=1
+if conda env list | grep -qE "^${ENV_NAME}\s"; then
+    if conda run -n "${ENV_NAME}" python -c "import encodings" >/dev/null 2>&1; then
+        echo "env '${ENV_NAME}' exists and is healthy"
+        NEEDS_BUILD=0
+    else
+        echo "env '${ENV_NAME}' exists but is GUTTED — removing and rebuilding"
+        conda env remove -n "${ENV_NAME}" -y
+    fi
+fi
+
+if [ "${NEEDS_BUILD}" -eq 1 ]; then
+    echo "creating env '${ENV_NAME}'..."
+    conda create -n "${ENV_NAME}" python=3.11 -y
+fi
+
+conda activate "${ENV_NAME}"
+
+# Driver on Explorer is 570.x -> cu128. A cu130 wheel imports cleanly and then
+# reports is_available() == False, silently wasting every GPU allocation.
+echo "installing torch (cu128 — required for driver 570.x)..."
+pip install -q --upgrade pip
+pip install -q torch --index-url https://download.pytorch.org/whl/cu128
+
+echo "installing project + cluster extras..."
+cd "${REPO_DIR}"
+pip install -q -e ".[dev,cluster]"
+
+echo
+echo "=== verification ==="
+python -c "import encodings; print('interpreter: OK')"
+python -c "import numpy, sklearn, mujoco; print('numpy/sklearn/mujoco: OK')"
+python -c "import dm_control; from dm_control import suite; print(f'dm_control: OK, {len(suite.ALL_TASKS)} tasks')"
+python -c "import torch; print(f'torch {torch.__version__}  cuda_available={torch.cuda.is_available()}')"
+
+echo
+echo "NOTE: cuda_available is expected to be False here — the `short` partition"
+echo "has no GPU. It is verified again inside the GPU job before any training."
+echo
+echo "running the CPU test suite..."
+python -m pytest -m "not gpu and not dmc" -q 2>&1 | tail -3
+
+echo
+echo "running the dm_control tests (these have NEVER executed before — dm_control"
+echo "cannot be installed on the Windows dev laptop, so this is first contact):"
+python -m pytest -m dmc -q 2>&1 | tail -15
+
+echo
+echo "=== setup complete ==="
+echo "Next: sbatch --array=0 ${REPO_DIR}/slurm/validation_gate_array.sbatch"
