@@ -1,0 +1,166 @@
+"""Training loop for world models, built to survive SLURM preemption.
+
+Two properties are load-bearing and both are pinned by tests:
+
+  - **Atomic checkpoints.** Writes go to a temporary file and are renamed into
+    place. A job killed mid-write leaves the previous checkpoint intact rather
+    than a truncated file that fails to load hours later.
+  - **Exact resume.** Model weights, optimizer moments, and RNG state are all
+    restored, so a run split across two jobs reproduces the loss trajectory of
+    an uninterrupted one. Restoring weights but not optimizer moments is a
+    classic silent bug: training appears to continue but Adam's second-moment
+    estimates restart from zero, quietly wrecking the first hundred steps.
+
+Hyperparameters are not prescribed here. They belong in a config tuned against
+held-out reconstruction loss, not in library code.
+"""
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import torch
+
+from wmfd.data.replay import ReplayBuffer
+from wmfd.models.rssm import RSSM
+
+CHECKPOINT_NAME = "checkpoint.pt"
+
+
+@dataclass(frozen=True)
+class TrainConfig:
+    """Training schedule. Sizes belong to the caller, not to this module."""
+
+    steps: int
+    batch_size: int
+    seq_len: int
+    learning_rate: float
+    seed: int = 0
+    checkpoint_every: int = 100
+    grad_clip: float = 100.0
+
+    def __post_init__(self) -> None:
+        positive = {
+            "steps": self.steps,
+            "batch_size": self.batch_size,
+            "seq_len": self.seq_len,
+            "checkpoint_every": self.checkpoint_every,
+        }
+        bad = [name for name, value in positive.items() if value < 1]
+        if bad:
+            raise ValueError(f"{', '.join(bad)} must be >= 1")
+        if self.learning_rate <= 0:
+            raise ValueError(f"learning_rate must be positive, got {self.learning_rate}")
+
+
+@dataclass
+class TrainState:
+    """What must be restored for a resumed run to be indistinguishable."""
+
+    step: int
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+def save_checkpoint(
+    path: Path,
+    model: RSSM,
+    optimizer: torch.optim.Optimizer,
+    *,
+    step: int,
+    extra: dict[str, Any] | None = None,
+) -> None:
+    """Write a checkpoint atomically.
+
+    Serialisation happens to a temporary file in the same directory, then an
+    atomic rename replaces the target. If serialisation raises, the temporary
+    file is removed and any existing checkpoint is untouched.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+
+    payload = {
+        "step": step,
+        "model": model.state_dict(),
+        "optimizer": optimizer.state_dict(),
+        "torch_rng": torch.get_rng_state(),
+        "extra": extra or {},
+    }
+    try:
+        torch.save(payload, tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def load_checkpoint(
+    path: Path, model: RSSM, optimizer: torch.optim.Optimizer
+) -> TrainState:
+    """Restore weights, optimizer moments, and RNG state in place."""
+    path = Path(path)
+    if not path.exists():
+        raise FileNotFoundError(f"no checkpoint at {path}")
+
+    payload = torch.load(path, map_location="cpu", weights_only=False)
+    model.load_state_dict(payload["model"])
+    optimizer.load_state_dict(payload["optimizer"])
+    torch.set_rng_state(payload["torch_rng"])
+    return TrainState(step=int(payload["step"]), extra=dict(payload.get("extra", {})))
+
+
+def train(
+    model: RSSM,
+    buffer: ReplayBuffer,
+    config: TrainConfig,
+    *,
+    checkpoint_dir: Path,
+) -> list[float]:
+    """Train `model`, resuming from `checkpoint_dir` if a checkpoint is present.
+
+    Idempotent by design: pointed at an existing checkpoint it resumes, pointed
+    at an empty directory it starts fresh, and pointed at a finished run it does
+    nothing. That is what makes a requeued SLURM job safe to launch blindly.
+
+    Returns the per-step losses for the steps executed by *this* call — an empty
+    list when the run was already complete.
+    """
+    checkpoint_dir = Path(checkpoint_dir)
+    checkpoint_path = checkpoint_dir / CHECKPOINT_NAME
+
+    optimizer = torch.optim.Adam(model.parameters(), lr=config.learning_rate)
+    start_step = 0
+    if checkpoint_path.exists():
+        start_step = load_checkpoint(checkpoint_path, model, optimizer).step
+    else:
+        torch.manual_seed(config.seed)
+
+    history: list[float] = []
+    model.train()
+
+    for step in range(start_step, config.steps):
+        # Deriving the batch seed from the step keeps data order identical
+        # across a resume, which the trajectory-equality test depends on.
+        batch = buffer.sample(
+            batch_size=config.batch_size,
+            seq_len=config.seq_len,
+            seed=config.seed + step,
+        )
+        observations = torch.as_tensor(batch.observations, dtype=torch.float32)
+        actions = torch.as_tensor(batch.actions, dtype=torch.float32)
+        targets = torch.as_tensor(batch.next_observations, dtype=torch.float32)
+
+        optimizer.zero_grad()
+        losses = model.loss(observations, actions, targets)
+        losses.total.backward()  # type: ignore[no-untyped-call]  # torch stubs
+        torch.nn.utils.clip_grad_norm_(model.parameters(), config.grad_clip)
+        optimizer.step()
+
+        history.append(float(losses.total.item()))
+
+        completed = step + 1
+        if completed % config.checkpoint_every == 0 or completed == config.steps:
+            save_checkpoint(checkpoint_path, model, optimizer, step=completed)
+
+    return history

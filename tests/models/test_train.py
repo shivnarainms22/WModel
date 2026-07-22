@@ -1,0 +1,168 @@
+import numpy as np
+import pytest
+import torch
+
+from wmfd.data.replay import ReplayBuffer, Trajectory
+from wmfd.models.rssm import RSSM, RSSMConfig
+from wmfd.models.train import TrainConfig, load_checkpoint, save_checkpoint, train
+
+STATE_DIM, ACTION_DIM = 5, 2
+
+
+def _buffer(n_traj: int = 4, length: int = 20, seed: int = 0) -> ReplayBuffer:
+    """Trajectories from a linear dynamical system: `s' = 0.9 s + B a`.
+
+    The data must have learnable temporal structure. With i.i.d. random
+    observations the prior cannot predict the next latent even in principle, so
+    the KL term grows without bound and total loss *rises* while reconstruction
+    falls — which looks exactly like a broken model but is correct behaviour on
+    unpredictable data.
+    """
+    rng = np.random.default_rng(seed)
+    projection = rng.normal(scale=0.5, size=(STATE_DIM, ACTION_DIM))
+    buf = ReplayBuffer(capacity=n_traj)
+
+    for _ in range(n_traj):
+        actions = rng.normal(scale=0.5, size=(length, ACTION_DIM))
+        states = np.zeros((length + 1, STATE_DIM))
+        states[0] = rng.normal(scale=0.1, size=STATE_DIM)
+        for t in range(length):
+            states[t + 1] = 0.9 * states[t] + projection @ actions[t]
+        buf.add(
+            Trajectory(
+                observations=states[:-1],
+                actions=actions,
+                next_observations=states[1:],
+            )
+        )
+    return buf
+
+
+def _model(seed: int = 0) -> RSSM:
+    torch.manual_seed(seed)
+    return RSSM(
+        RSSMConfig(
+            state_dim=STATE_DIM, action_dim=ACTION_DIM,
+            deter_dim=16, stoch_dim=4, hidden_dim=16,
+        )
+    )
+
+
+def _config(**overrides) -> TrainConfig:
+    base = {
+        "steps": 10, "batch_size": 4, "seq_len": 5,
+        "learning_rate": 1e-3, "seed": 0, "checkpoint_every": 5,
+    }
+    return TrainConfig(**{**base, **overrides})
+
+
+def test_training_returns_one_loss_per_step(tmp_path):
+    history = train(_model(), _buffer(), _config(steps=6), checkpoint_dir=tmp_path)
+    assert len(history) == 6
+
+
+def test_training_reduces_loss(tmp_path):
+    history = train(_model(), _buffer(), _config(steps=120), checkpoint_dir=tmp_path)
+    assert np.mean(history[-20:]) < np.mean(history[:20])
+
+
+def test_checkpoint_is_written(tmp_path):
+    train(_model(), _buffer(), _config(steps=5, checkpoint_every=5), checkpoint_dir=tmp_path)
+    assert (tmp_path / "checkpoint.pt").exists()
+
+
+def test_resume_restores_parameters_exactly(tmp_path):
+    model = _model()
+    train(model, _buffer(), _config(steps=5, checkpoint_every=5), checkpoint_dir=tmp_path)
+
+    fresh = _model(seed=99)  # deliberately different initialisation
+    load_checkpoint(tmp_path / "checkpoint.pt", fresh, torch.optim.Adam(fresh.parameters()))
+
+    for (name, a), (_, b) in zip(
+        model.named_parameters(), fresh.named_parameters(), strict=True
+    ):
+        assert torch.allclose(a, b), name
+
+
+def test_resume_restores_optimizer_state(tmp_path):
+    """Restoring weights but not optimizer moments is a classic silent bug."""
+    model = _model()
+    train(model, _buffer(), _config(steps=8, checkpoint_every=8), checkpoint_dir=tmp_path)
+
+    fresh = _model(seed=99)
+    opt = torch.optim.Adam(fresh.parameters())
+    state = load_checkpoint(tmp_path / "checkpoint.pt", fresh, opt)
+
+    assert state.step == 8
+    assert opt.state, "optimizer state was not restored"
+    exp_avg = next(iter(opt.state.values()))["exp_avg"]
+    assert torch.any(exp_avg != 0)
+
+
+def test_interrupted_run_resumes_to_the_same_loss_trajectory(tmp_path):
+    """Split training must match uninterrupted training step for step."""
+    uninterrupted = train(
+        _model(), _buffer(), _config(steps=12), checkpoint_dir=tmp_path / "a"
+    )
+
+    split_dir = tmp_path / "b"
+    model = _model()
+    first = train(model, _buffer(), _config(steps=6, checkpoint_every=6), checkpoint_dir=split_dir)
+    resumed = train(_model(seed=99), _buffer(), _config(steps=12), checkpoint_dir=split_dir)
+
+    assert np.allclose(first, uninterrupted[:6], atol=1e-5)
+    assert np.allclose(resumed, uninterrupted[6:], atol=1e-5)
+
+
+def test_resume_from_empty_directory_starts_fresh(tmp_path):
+    """The training script must be idempotent: fresh dir means fresh run."""
+    history = train(_model(), _buffer(), _config(steps=4), checkpoint_dir=tmp_path)
+    assert len(history) == 4
+
+
+def test_resume_past_the_step_budget_does_no_work(tmp_path):
+    train(_model(), _buffer(), _config(steps=6, checkpoint_every=6), checkpoint_dir=tmp_path)
+    again = train(_model(seed=99), _buffer(), _config(steps=6), checkpoint_dir=tmp_path)
+    assert again == []
+
+
+def test_save_is_atomic_leaving_no_temp_file(tmp_path):
+    """SLURM preempts mid-write; a partial checkpoint must never be observable."""
+    model = _model()
+    save_checkpoint(tmp_path / "checkpoint.pt", model, torch.optim.Adam(model.parameters()), step=3)
+    leftovers = [p.name for p in tmp_path.iterdir() if p.name != "checkpoint.pt"]
+    assert not leftovers, f"stray files after save: {leftovers}"
+
+
+def test_failed_save_does_not_destroy_the_previous_checkpoint(tmp_path):
+    """Write-to-temp-then-rename means a crash mid-save keeps the old checkpoint."""
+    model = _model()
+    opt = torch.optim.Adam(model.parameters())
+    path = tmp_path / "checkpoint.pt"
+    save_checkpoint(path, model, opt, step=1)
+    original = path.read_bytes()
+
+    class Unpicklable:
+        def __reduce__(self):
+            raise RuntimeError("simulated failure mid-save")
+
+    with pytest.raises(RuntimeError, match="simulated failure"):
+        save_checkpoint(path, model, opt, step=2, extra={"bad": Unpicklable()})
+
+    assert path.read_bytes() == original
+
+
+def test_loading_a_missing_checkpoint_raises(tmp_path):
+    model = _model()
+    with pytest.raises(FileNotFoundError):
+        load_checkpoint(tmp_path / "nope.pt", model, torch.optim.Adam(model.parameters()))
+
+
+def test_rejects_non_positive_steps():
+    with pytest.raises(ValueError, match="steps"):
+        _config(steps=0)
+
+
+def test_rejects_non_positive_checkpoint_interval():
+    with pytest.raises(ValueError, match="checkpoint_every"):
+        _config(checkpoint_every=0)

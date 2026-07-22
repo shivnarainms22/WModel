@@ -1,0 +1,21 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+# NOTE: the global gitignore (~/.config/git/ignore) excludes `**/docs/` by
+# deliberate policy ("Never publish docs to GitHub"). This repo honours that —
+# `docs/` holds the design spec and implementation plans, kept local only.
+# Do not add a `!docs/` override without checking that policy first.
+
+# Leading slash matters: these ignore top-level artefact directories only.
+# A bare `data/` would also match the `src/wmfd/data/` source package and
+# silently drop it from every commit.
+/runs/
+/checkpoints/
+/data/
+*.ckpt
+*.pt

@@ -1,0 +1,45 @@
+[project]
+name = "wmfd"
+version = "0.1.0"
+description = "World-model failure detection benchmark"
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26", "scikit-learn>=1.4", "mujoco>=3.2", "torch>=2.2"]
+
+# dm_control is NOT listed here: its labmaze dependency will not build on
+# Windows. Install it only on the cluster, via the `cluster` extra.
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "ruff>=0.4", "mypy>=1.9"]
+cluster = ["dm_control>=1.0"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v --strict-markers"
+markers = [
+  "gpu: requires CUDA (deselect with '-m \"not gpu\"')",
+  "dmc: requires dm_control, which will not build on Windows (deselect with '-m \"not dmc\"')",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+
+# scikit-learn ships no py.typed marker. Used only for roc_auc_score, whose
+# return we cast explicitly at the call site.
+[[tool.mypy.overrides]]
+module = ["sklearn.*", "mujoco.*", "dm_control.*"]
+ignore_missing_imports = true
