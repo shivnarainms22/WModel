@@ -68,6 +68,10 @@ done
 unset _mod_init
 
 module load anaconda3/2024.06 cuda/12.8.0
+
+# Headless: no X11 on compute nodes. DMC is used for state vectors only.
+export MUJOCO_GL=osmesa
+export PYOPENGL_PLATFORM=osmesa
 source "$(conda info --base)/etc/profile.d/conda.sh"
 conda activate wmfd
 

@@ -26,6 +26,11 @@ done
 
 module load anaconda3/2024.06
 module load cuda/12.8.0
+
+# Headless: no X11 on compute nodes. We never render — DMC is used for
+# state vectors only — so pick a software GL backend and silence GLFW.
+export MUJOCO_GL=osmesa
+export PYOPENGL_PLATFORM=osmesa
 source "$(conda info --base)/etc/profile.d/conda.sh"
 
 # Caches go to /scratch ($HOME quota is tight), but the ENV stays in $HOME.
@@ -84,7 +89,9 @@ python -c "import dm_control; from dm_control import suite; print(f'dm_control: 
 python -c "import torch; print(f'torch {torch.__version__}  cuda_available={torch.cuda.is_available()}')"
 
 echo
-echo "NOTE: cuda_available is expected to be False here — the `short` partition"
+# Single quotes: backticks inside DOUBLE quotes are command substitution, so
+# this line previously tried to execute `short` as a command.
+echo 'NOTE: cuda_available is expected to be False here — the `short` partition'
 echo "has no GPU. It is verified again inside the GPU job before any training."
 echo
 echo "running the CPU test suite..."
@@ -97,4 +104,4 @@ python -m pytest -m dmc -q 2>&1 | tail -15
 
 echo
 echo "=== setup complete ==="
-echo "Next: sbatch --array=0 ${REPO_DIR}/slurm/validation_gate_array.sbatch"
+echo "Next:  cd ${REPO_DIR} && bash scripts/submit_hpc.sh 0"
