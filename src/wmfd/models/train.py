@@ -139,6 +139,11 @@ def train(
     history: list[float] = []
     model.train()
 
+    # Follow the model onto its device. The caller may have moved it to CUDA;
+    # batch tensors are built on CPU and must land on the same device or the
+    # first matmul fails with a cpu-vs-cuda mismatch.
+    device = next(model.parameters()).device
+
     for step in range(start_step, config.steps):
         # Deriving the batch seed from the step keeps data order identical
         # across a resume, which the trajectory-equality test depends on.
@@ -147,9 +152,9 @@ def train(
             seq_len=config.seq_len,
             seed=config.seed + step,
         )
-        observations = torch.as_tensor(batch.observations, dtype=torch.float32)
-        actions = torch.as_tensor(batch.actions, dtype=torch.float32)
-        targets = torch.as_tensor(batch.next_observations, dtype=torch.float32)
+        observations = torch.as_tensor(batch.observations, dtype=torch.float32, device=device)
+        actions = torch.as_tensor(batch.actions, dtype=torch.float32, device=device)
+        targets = torch.as_tensor(batch.next_observations, dtype=torch.float32, device=device)
 
         optimizer.zero_grad()
         losses = model.loss(observations, actions, targets)

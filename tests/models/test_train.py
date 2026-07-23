@@ -166,3 +166,26 @@ def test_rejects_non_positive_steps():
 def test_rejects_non_positive_checkpoint_interval():
     with pytest.raises(ValueError, match="checkpoint_every"):
         _config(checkpoint_every=0)
+
+
+def test_batch_tensors_follow_the_model_device(tmp_path):
+    """train() must build batches on the model's device, not always CPU.
+
+    This is the cpu-vs-cuda bug that only surfaced on the cluster: the gate
+    script moves the model to CUDA, and CPU batch tensors then fail the first
+    matmul. On a CPU-only box both devices are 'cpu', so the assertion checks
+    the invariant (input device == parameter device) rather than a literal.
+    """
+    seen: list[torch.device] = []
+    model = _model()
+    real_loss = model.loss
+
+    def spy(obs, act, tgt):
+        seen.append(obs.device)
+        return real_loss(obs, act, tgt)
+
+    model.loss = spy  # type: ignore[method-assign]
+    train(model, _buffer(), _config(steps=2), checkpoint_dir=tmp_path)
+
+    param_device = next(model.parameters()).device
+    assert seen and all(d == param_device for d in seen)
