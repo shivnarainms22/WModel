@@ -27,10 +27,10 @@ done
 module load anaconda3/2024.06
 module load cuda/12.8.0
 
-# Headless: no X11 on compute nodes. We never render — DMC is used for
-# state vectors only — so pick a software GL backend and silence GLFW.
-export MUJOCO_GL=osmesa
-export PYOPENGL_PLATFORM=osmesa
+# Deliberately do NOT force MUJOCO_GL here. Setup runs on a CPU node where the
+# default GLFW backend degrades to a harmless warning and dm_control imports
+# fine (proven: 31/31 dmc tests passed). osmesa hard-fails (lib absent) and egl
+# needs a GPU. The GPU job sets MUJOCO_GL=egl for its own node.
 source "$(conda info --base)/etc/profile.d/conda.sh"
 
 # Caches go to /scratch ($HOME quota is tight), but the ENV stays in $HOME.

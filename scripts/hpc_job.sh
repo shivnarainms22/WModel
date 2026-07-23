@@ -69,9 +69,12 @@ unset _mod_init
 
 module load anaconda3/2024.06 cuda/12.8.0
 
-# Headless: no X11 on compute nodes. DMC is used for state vectors only.
-export MUJOCO_GL=osmesa
-export PYOPENGL_PLATFORM=osmesa
+# Headless GPU node. We never render — DMC gives state vectors only — but
+# dm_control still builds a renderer at import. EGL is the right backend here:
+# libEGL ships with the NVIDIA driver, so it works on a GPU node with no X11.
+# (osmesa needs a software-GL lib that isn't installed and hard-fails at import;
+# GLFW needs an X display. Neither fits a headless GPU node.)
+export MUJOCO_GL=egl
 source "$(conda info --base)/etc/profile.d/conda.sh"
 conda activate wmfd
 
