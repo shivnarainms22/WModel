@@ -3,9 +3,7 @@
 import numpy as np
 
 
-def expected_calibration_error(
-    probs: np.ndarray, labels: np.ndarray, *, n_bins: int = 10
-) -> float:
+def expected_calibration_error(probs: np.ndarray, labels: np.ndarray, *, n_bins: int = 10) -> float:
     """Sample-weighted mean gap between confidence and accuracy across bins.
 
     Empty bins are skipped rather than contributing zero error, which would

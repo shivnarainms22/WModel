@@ -95,9 +95,7 @@ def save_checkpoint(
         raise
 
 
-def load_checkpoint(
-    path: Path, model: RSSM, optimizer: torch.optim.Optimizer
-) -> TrainState:
+def load_checkpoint(path: Path, model: RSSM, optimizer: torch.optim.Optimizer) -> TrainState:
     """Restore weights, optimizer moments, and RNG state in place."""
     path = Path(path)
     if not path.exists():

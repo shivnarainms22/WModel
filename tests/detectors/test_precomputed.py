@@ -10,8 +10,10 @@ from wmfd.testing.stub import StubEnv, StubWorldModel
 def _traces(n=3, horizon=6):
     return [
         paired_rollout(
-            StubEnv(dim=3), StubWorldModel(dim=3, drift_start=3, drift_rate=0.3),
-            horizon=horizon, seed=s,
+            StubEnv(dim=3),
+            StubWorldModel(dim=3, drift_start=3, drift_rate=0.3),
+            horizon=horizon,
+            seed=s,
         )
         for s in range(n)
     ]

@@ -29,9 +29,7 @@ class PrecomputedDetector:
         if relative_cost <= 0:
             raise ValueError(f"relative_cost must be positive, got {relative_cost}")
         if len(traces) != len(scores):
-            raise ValueError(
-                f"length mismatch: {len(traces)} traces vs {len(scores)} score arrays"
-            )
+            raise ValueError(f"length mismatch: {len(traces)} traces vs {len(scores)} score arrays")
         for trace, score in zip(traces, scores, strict=True):
             if score.size != len(trace):
                 raise ValueError(

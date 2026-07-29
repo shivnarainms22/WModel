@@ -133,8 +133,11 @@ def test_integrates_with_the_paired_rollout_harness(model):
 
     env = MujocoEnvAdapter(_two_dof_xml())
     cfg = RSSMConfig(
-        state_dim=env.state_dim, action_dim=env.action_dim,
-        deter_dim=16, stoch_dim=4, hidden_dim=16,
+        state_dim=env.state_dim,
+        action_dim=env.action_dim,
+        deter_dim=16,
+        stoch_dim=4,
+        hidden_dim=16,
     )
     torch.manual_seed(0)
     wrapped = TorchWorldModel(RSSM(cfg))

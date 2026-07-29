@@ -65,9 +65,7 @@ class DMCEnvAdapter:
         seeds its task-level randomness at construction, so reusing an instance
         would carry state across episodes.
         """
-        self._env = self._suite.load(
-            self.domain, self.task, task_kwargs={"random": seed}
-        )
+        self._env = self._suite.load(self.domain, self.task, task_kwargs={"random": seed})
         self._env.reset()
         return self.privileged_state()
 

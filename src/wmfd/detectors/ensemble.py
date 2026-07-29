@@ -21,9 +21,7 @@ class EnsembleDisagreementDetector:
 
     name = "ensemble_disagreement"
 
-    def __init__(
-        self, members: list[WorldModel], *, env_factory: Callable[[], EnvAdapter]
-    ) -> None:
+    def __init__(self, members: list[WorldModel], *, env_factory: Callable[[], EnvAdapter]) -> None:
         if len(members) < 2:
             raise ValueError(f"ensemble needs at least 2 members, got {len(members)}")
         self.members = members
@@ -41,8 +39,7 @@ class EnsembleDisagreementDetector:
         models rather than to differing inputs.
         """
         traces = [
-            paired_rollout(self.env_factory(), m, horizon=horizon, seed=seed)
-            for m in self.members
+            paired_rollout(self.env_factory(), m, horizon=horizon, seed=seed) for m in self.members
         ]
         stacked = np.stack([t.imagined_states for t in traces])  # (M, T, D)
         return np.asarray(stacked.std(axis=0).mean(axis=-1), dtype=float)

@@ -53,12 +53,16 @@ def test_lossless_decoder_has_zero_reconstruction_error():
 
 def test_rollout_is_deterministic_under_same_seed():
     a = paired_rollout(
-        StubEnv(dim=3), StubWorldModel(dim=3, drift_start=4, drift_rate=0.2),
-        horizon=8, seed=42,
+        StubEnv(dim=3),
+        StubWorldModel(dim=3, drift_start=4, drift_rate=0.2),
+        horizon=8,
+        seed=42,
     )
     b = paired_rollout(
-        StubEnv(dim=3), StubWorldModel(dim=3, drift_start=4, drift_rate=0.2),
-        horizon=8, seed=42,
+        StubEnv(dim=3),
+        StubWorldModel(dim=3, drift_start=4, drift_rate=0.2),
+        horizon=8,
+        seed=42,
     )
     assert np.allclose(a.divergence, b.divergence)
     assert np.allclose(a.actions, b.actions)
@@ -66,12 +70,16 @@ def test_rollout_is_deterministic_under_same_seed():
 
 def test_different_seeds_give_different_trajectories():
     a = paired_rollout(
-        StubEnv(dim=3), StubWorldModel(dim=3, drift_start=4, drift_rate=0.2),
-        horizon=8, seed=1,
+        StubEnv(dim=3),
+        StubWorldModel(dim=3, drift_start=4, drift_rate=0.2),
+        horizon=8,
+        seed=1,
     )
     b = paired_rollout(
-        StubEnv(dim=3), StubWorldModel(dim=3, drift_start=4, drift_rate=0.2),
-        horizon=8, seed=2,
+        StubEnv(dim=3),
+        StubWorldModel(dim=3, drift_start=4, drift_rate=0.2),
+        horizon=8,
+        seed=2,
     )
     assert not np.allclose(a.actions, b.actions)
 

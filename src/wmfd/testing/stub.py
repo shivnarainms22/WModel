@@ -109,8 +109,7 @@ class LinearStubWorldModel:
     ) -> None:
         if state_dim < 1 or action_dim < 1:
             raise ValueError(
-                f"dimensions must be >= 1, got state_dim={state_dim}, "
-                f"action_dim={action_dim}"
+                f"dimensions must be >= 1, got state_dim={state_dim}, action_dim={action_dim}"
             )
         self.latent_dim = state_dim
         self.state_dim = state_dim

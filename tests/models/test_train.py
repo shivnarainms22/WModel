@@ -42,16 +42,23 @@ def _model(seed: int = 0) -> RSSM:
     torch.manual_seed(seed)
     return RSSM(
         RSSMConfig(
-            state_dim=STATE_DIM, action_dim=ACTION_DIM,
-            deter_dim=16, stoch_dim=4, hidden_dim=16,
+            state_dim=STATE_DIM,
+            action_dim=ACTION_DIM,
+            deter_dim=16,
+            stoch_dim=4,
+            hidden_dim=16,
         )
     )
 
 
 def _config(**overrides) -> TrainConfig:
     base = {
-        "steps": 10, "batch_size": 4, "seq_len": 5,
-        "learning_rate": 1e-3, "seed": 0, "checkpoint_every": 5,
+        "steps": 10,
+        "batch_size": 4,
+        "seq_len": 5,
+        "learning_rate": 1e-3,
+        "seed": 0,
+        "checkpoint_every": 5,
     }
     return TrainConfig(**{**base, **overrides})
 
@@ -78,9 +85,7 @@ def test_resume_restores_parameters_exactly(tmp_path):
     fresh = _model(seed=99)  # deliberately different initialisation
     load_checkpoint(tmp_path / "checkpoint.pt", fresh, torch.optim.Adam(fresh.parameters()))
 
-    for (name, a), (_, b) in zip(
-        model.named_parameters(), fresh.named_parameters(), strict=True
-    ):
+    for (name, a), (_, b) in zip(model.named_parameters(), fresh.named_parameters(), strict=True):
         assert torch.allclose(a, b), name
 
 
@@ -101,9 +106,7 @@ def test_resume_restores_optimizer_state(tmp_path):
 
 def test_interrupted_run_resumes_to_the_same_loss_trajectory(tmp_path):
     """Split training must match uninterrupted training step for step."""
-    uninterrupted = train(
-        _model(), _buffer(), _config(steps=12), checkpoint_dir=tmp_path / "a"
-    )
+    uninterrupted = train(_model(), _buffer(), _config(steps=12), checkpoint_dir=tmp_path / "a")
 
     split_dir = tmp_path / "b"
     model = _model()

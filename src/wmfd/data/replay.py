@@ -86,8 +86,7 @@ class ReplayBuffer:
         if not eligible:
             longest = max(len(t) for t in self._trajectories)
             raise ValueError(
-                f"seq_len {seq_len} exceeds every stored trajectory "
-                f"(longest is {longest})"
+                f"seq_len {seq_len} exceeds every stored trajectory (longest is {longest})"
             )
 
         rng = np.random.default_rng(seed)

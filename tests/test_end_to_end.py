@@ -15,9 +15,7 @@ from wmfd.rollout.paired import paired_rollout
 from wmfd.testing.stub import StubEnv, StubWorldModel
 
 
-def _make_traces(
-    n: int, drift_start: int | None, drift_rate: float, recon_scale: float = 0.0
-):
+def _make_traces(n: int, drift_start: int | None, drift_rate: float, recon_scale: float = 0.0):
     """`recon_scale` defaults to 0 so that a non-drifting model diverges nowhere.
 
     A lossy decoder produces divergence on its own, which would defeat the

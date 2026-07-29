@@ -33,9 +33,7 @@ class PairedTrace:
         return int(self.divergence.size)
 
 
-def paired_rollout(
-    env: EnvAdapter, model: WorldModel, *, horizon: int, seed: int
-) -> PairedTrace:
+def paired_rollout(env: EnvAdapter, model: WorldModel, *, horizon: int, seed: int) -> PairedTrace:
     """Roll env and model forward together under a shared seeded action sequence."""
     if horizon < 1:
         raise ValueError(f"horizon must be >= 1, got {horizon}")

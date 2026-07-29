@@ -139,9 +139,7 @@ class RSSM(nn.Module):
 
         latents = []
         for t in range(horizon):
-            deter = self.gru(
-                self.pre_gru(torch.cat([stoch, actions[:, t]], dim=-1)), deter
-            )
+            deter = self.gru(self.pre_gru(torch.cat([stoch, actions[:, t]], dim=-1)), deter)
             features = self.obs_encoder(observations[:, t])
             mean, std = self._dist(self.posterior(torch.cat([deter, features], dim=-1)))
             stoch = self._sample(mean, std)
@@ -162,9 +160,7 @@ class RSSM(nn.Module):
 
     # -- training ---------------------------------------------------------
 
-    def loss(
-        self, observations: Tensor, actions: Tensor, targets: Tensor
-    ) -> RSSMLosses:
+    def loss(self, observations: Tensor, actions: Tensor, targets: Tensor) -> RSSMLosses:
         """Reconstruction plus a KL-balanced divergence between posterior and prior.
 
         KL balancing (DreamerV3) splits the divergence into two terms with
@@ -187,15 +183,11 @@ class RSSM(nn.Module):
         kl_loss = observations.new_zeros(())
 
         for t in range(horizon):
-            deter = self.gru(
-                self.pre_gru(torch.cat([stoch, actions[:, t]], dim=-1)), deter
-            )
+            deter = self.gru(self.pre_gru(torch.cat([stoch, actions[:, t]], dim=-1)), deter)
             prior_mean, prior_std = self._dist(self.prior(deter))
 
             features = self.obs_encoder(observations[:, t])
-            post_mean, post_std = self._dist(
-                self.posterior(torch.cat([deter, features], dim=-1))
-            )
+            post_mean, post_std = self._dist(self.posterior(torch.cat([deter, features], dim=-1)))
             stoch = self._sample(post_mean, post_std)
 
             prediction = self.decoder(torch.cat([deter, stoch], dim=-1))
@@ -218,14 +210,10 @@ class RSSM(nn.Module):
 
         recon_loss = recon_loss / horizon
         kl_loss = kl_loss / horizon
-        return RSSMLosses(
-            total=recon_loss + kl_loss, reconstruction=recon_loss, kl=kl_loss
-        )
+        return RSSMLosses(total=recon_loss + kl_loss, reconstruction=recon_loss, kl=kl_loss)
 
 
-def _gaussian_kl(
-    mean_q: Tensor, std_q: Tensor, mean_p: Tensor, std_p: Tensor
-) -> Tensor:
+def _gaussian_kl(mean_q: Tensor, std_q: Tensor, mean_p: Tensor, std_p: Tensor) -> Tensor:
     """KL(q || p) for diagonal Gaussians, averaged over batch and dimensions."""
     var_q, var_p = std_q**2, std_p**2
     kl = torch.log(std_p / std_q) + (var_q + (mean_q - mean_p) ** 2) / (2 * var_p) - 0.5
