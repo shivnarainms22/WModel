@@ -14,10 +14,7 @@ def _staggered(onsets, score_fn, *, horizon):
     Staggered onsets are what give a timestep stratum both classes at once,
     which is the only configuration in which a time-controlled AUROC is defined.
     """
-    return [
-        np.array([score_fn(t, onset) for t in range(horizon)], dtype=float)
-        for onset in onsets
-    ]
+    return [np.array([score_fn(t, onset) for t in range(horizon)], dtype=float) for onset in onsets]
 
 
 def test_labels_only_cover_steps_before_onset():
@@ -85,9 +82,7 @@ def test_pure_time_detector_scores_chance_on_a_realistic_sweep():
     rng = np.random.default_rng(0)
     horizon = 50
     onsets = [
-        min(int(rng.gamma(shape=1.6, scale=10.0)), horizon - 1)
-        if rng.random() < 0.7
-        else None
+        min(int(rng.gamma(shape=1.6, scale=10.0)), horizon - 1) if rng.random() < 0.7 else None
         for _ in range(500)
     ]
     scores = [np.arange(1, horizon + 1, dtype=float) for _ in onsets]
@@ -148,9 +143,7 @@ def test_auroc_is_nan_when_every_rollout_is_excluded():
 
 def test_detail_reports_the_comparable_pair_count():
     """The pair count is the cell's real sample size -- the CI depends on it."""
-    detail = stratified_leadtime_auroc(
-        _staggered(ONSETS, _spike, horizon=HORIZON), ONSETS, k=1
-    )
+    detail = stratified_leadtime_auroc(_staggered(ONSETS, _spike, horizon=HORIZON), ONSETS, k=1)
     # strata t=1..4 each pit one positive against the rollouts still surviving
     assert detail.n_pairs == 5 + 4 + 3 + 2
     assert detail.n_positive == 4

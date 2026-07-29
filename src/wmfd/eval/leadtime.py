@@ -140,9 +140,7 @@ def stratified_leadtime_auroc(
     )
 
 
-def leadtime_auroc(
-    scores: Sequence[np.ndarray], onsets: Sequence[int | None], *, k: int
-) -> float:
+def leadtime_auroc(scores: Sequence[np.ndarray], onsets: Sequence[int | None], *, k: int) -> float:
     """Time-controlled AUROC at lead time `k`. See `stratified_leadtime_auroc`."""
     return stratified_leadtime_auroc(scores, onsets, k=k).auroc
 
