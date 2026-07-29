@@ -28,6 +28,35 @@ from wmfd.divergence.onset import find_onset
 from wmfd.eval.leadtime import auroc_ci_low, label_at_lead_time, stratified_leadtime_auroc
 from wmfd.protocols import Detector, Trace
 
+# Percentiles of the observed divergence distribution, used to derive the tau
+# sweep. A hardcoded list cannot work: the usable band is narrow and depends on
+# how well the model actually trained. Too low and onset fires on step 0,
+# leaving no pre-onset window to predict in; too high and nothing ever diverges,
+# so every AUROC is NaN. The smoke run showed both failure modes inside one
+# fixed list. Deriving thresholds from the data keeps the sweep centred on the
+# band where the question is answerable.
+TAU_PERCENTILES = (50, 75, 90, 95, 99)
+
+
+def derive_taus(traces: Sequence[Trace]) -> list[float]:
+    """Thresholds at fixed percentiles of pooled per-step divergence."""
+    if not traces:
+        raise ValueError("traces must not be empty")
+    pooled = np.concatenate([t.divergence for t in traces])  # type: ignore[attr-defined]
+    return [float(np.percentile(pooled, p)) for p in TAU_PERCENTILES]
+
+
+def describe_divergence(traces: Sequence[Trace]) -> str:
+    """One-line summary of the divergence distribution the taus are drawn from."""
+    if not traces:
+        raise ValueError("traces must not be empty")
+    pooled = np.concatenate([t.divergence for t in traces])  # type: ignore[attr-defined]
+    labels = ("min", "p25", "p50", "p75", "p90", "p95", "p99", "max")
+    quantiles = np.percentile(pooled, [0, 25, 50, 75, 90, 95, 99, 100])
+    return "divergence: " + "  ".join(
+        f"{name}={value:.4f}" for name, value in zip(labels, quantiles, strict=True)
+    )
+
 
 @dataclass(frozen=True)
 class DetectorResult:
@@ -40,7 +69,10 @@ class DetectorResult:
     auroc: float
     auroc_ci_low: float
     n_evaluable: int
+    #: Positives the AUROC actually compared. Eligibility for the gate keys on
+    #: this, never on `n_labelled_positive`, which counts unscoreable ones too.
     n_positive: int
+    n_labelled_positive: int
     n_pairs: int
     n_dropped: int
     diverged_fraction: float
@@ -107,7 +139,11 @@ def evaluate_detectors(
                             n_negative=detail.n_negative,
                         ),
                         n_evaluable=n_evaluable,
-                        n_positive=n_positive,
+                        # Positives that actually entered a comparison, which is
+                        # what the AUROC rests on. Positives sitting in a stratum
+                        # with no negative are unscoreable and excluded.
+                        n_positive=detail.n_positive,
+                        n_labelled_positive=n_positive,
                         n_pairs=detail.n_pairs,
                         n_dropped=n_dropped,
                         diverged_fraction=diverged_fraction,
