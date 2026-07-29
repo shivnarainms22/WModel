@@ -165,3 +165,45 @@ def test_linear_stub_is_deterministic_across_instances():
     b = LinearStubWorldModel(state_dim=4, action_dim=2, seed=7)
     latent, action = np.ones(4), np.ones(2)
     assert np.allclose(a.step(latent, action), b.step(latent, action))
+
+
+def test_rollout_is_reproducible_with_a_stochastic_model():
+    """Same seed, same model, identical trace -- including the divergence label.
+
+    RSSM.step draws from the prior each call. Left on the global RNG, two
+    identically-seeded rollouts produced different imagined trajectories and so
+    different ground-truth labels (max delta 0.166 on a toy model). Divergence
+    labels that move between runs are not labels.
+    """
+    import torch
+
+    from wmfd.models.bridge import TorchWorldModel
+    from wmfd.models.rssm import RSSM, RSSMConfig
+
+    torch.manual_seed(0)
+    model = TorchWorldModel(
+        RSSM(RSSMConfig(state_dim=3, action_dim=3, deter_dim=16, stoch_dim=4, hidden_dim=16))
+    )
+
+    a = paired_rollout(StubEnv(dim=3), model, horizon=10, seed=7)
+    b = paired_rollout(StubEnv(dim=3), model, horizon=10, seed=7)
+
+    np.testing.assert_array_equal(a.imagined_states, b.imagined_states)
+    np.testing.assert_array_equal(a.divergence, b.divergence)
+
+
+def test_different_seeds_still_give_different_rollouts():
+    """Seeding the sampler must not collapse every rollout onto one trajectory."""
+    import torch
+
+    from wmfd.models.bridge import TorchWorldModel
+    from wmfd.models.rssm import RSSM, RSSMConfig
+
+    torch.manual_seed(0)
+    model = TorchWorldModel(
+        RSSM(RSSMConfig(state_dim=3, action_dim=3, deter_dim=16, stoch_dim=4, hidden_dim=16))
+    )
+
+    a = paired_rollout(StubEnv(dim=3), model, horizon=10, seed=1)
+    b = paired_rollout(StubEnv(dim=3), model, horizon=10, seed=2)
+    assert not np.array_equal(a.imagined_states, b.imagined_states)

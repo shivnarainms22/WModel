@@ -54,6 +54,19 @@ class TorchWorldModel:
     def _to_numpy(tensor: torch.Tensor) -> np.ndarray:
         return tensor.detach().cpu().numpy().astype(np.float64)
 
+    def reset(self, seed: int | None = None) -> None:
+        """Pin the wrapped module's sampling stream, when it has one.
+
+        A stochastic module left on the global RNG makes rollouts irreproducible
+        and makes ensemble spread reflect noise rather than model disagreement.
+        Modules that sample nothing simply have nothing to seed.
+        """
+        if seed is None:
+            return
+        set_seed = getattr(self.module, "set_sampling_seed", None)
+        if callable(set_seed):
+            set_seed(seed)
+
     def encode(self, obs: np.ndarray) -> np.ndarray:
         with torch.no_grad():
             return self._to_numpy(self.module.encode(self._to_torch(obs)))

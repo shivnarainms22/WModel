@@ -60,7 +60,8 @@ class StubWorldModel:
         self.recon_scale = recon_scale
         self._t = 0
 
-    def reset(self) -> None:
+    def reset(self, seed: int | None = None) -> None:
+        """`seed` is accepted and ignored: this model samples nothing."""
         self._t = 0
 
     def encode(self, obs: np.ndarray) -> np.ndarray:
@@ -121,7 +122,8 @@ class LinearStubWorldModel:
         )
         self._t = 0
 
-    def reset(self) -> None:
+    def reset(self, seed: int | None = None) -> None:
+        """`seed` is accepted and ignored: this model samples nothing."""
         self._t = 0
 
     def encode(self, obs: np.ndarray) -> np.ndarray:

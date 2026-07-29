@@ -3,8 +3,34 @@ import numpy as np
 from wmfd.protocols import Detector, Trace, WorldModel
 
 
+class _Impl:
+    latent_dim = 4
+
+    def reset(self, seed: int | None = None) -> None:
+        pass
+
+    def encode(self, obs: np.ndarray) -> np.ndarray:
+        return np.zeros(4)
+
+    def step(self, latent: np.ndarray, action: np.ndarray) -> np.ndarray:
+        return latent
+
+    def decode(self, latent: np.ndarray) -> np.ndarray:
+        return np.zeros((2, 2))
+
+
 def test_stub_satisfies_worldmodel_protocol():
-    class Impl:
+    assert isinstance(_Impl(), WorldModel)
+
+
+def test_a_model_without_reset_is_not_a_worldmodel():
+    """Seeded reset is the determinism contract, so its absence must be caught.
+
+    A stochastic model that skips it silently reintroduces irreproducible
+    divergence labels and an ensemble detector measuring its own sampling noise.
+    """
+
+    class NoReset:
         latent_dim = 4
 
         def encode(self, obs: np.ndarray) -> np.ndarray:
@@ -16,7 +42,7 @@ def test_stub_satisfies_worldmodel_protocol():
         def decode(self, latent: np.ndarray) -> np.ndarray:
             return np.zeros((2, 2))
 
-    assert isinstance(Impl(), WorldModel)
+    assert not isinstance(NoReset(), WorldModel)
 
 
 def test_detector_protocol_requires_score():

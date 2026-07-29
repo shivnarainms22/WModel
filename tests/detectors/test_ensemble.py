@@ -68,3 +68,37 @@ def test_is_deterministic_under_same_seed():
     a = build().score_from_seed(seed=7, horizon=9)
     b = build().score_from_seed(seed=7, horizon=9)
     assert np.allclose(a, b)
+
+
+def _rssm_model(seed=0):
+    """A real stochastic model. Stubs sample nothing, so they cannot catch this."""
+    import torch
+
+    from wmfd.models.bridge import TorchWorldModel
+    from wmfd.models.rssm import RSSM, RSSMConfig
+
+    torch.manual_seed(seed)
+    return TorchWorldModel(
+        RSSM(RSSMConfig(state_dim=3, action_dim=3, deter_dim=16, stoch_dim=4, hidden_dim=16))
+    )
+
+
+def test_identical_stochastic_members_disagree_nowhere():
+    """Five copies of one model have zero epistemic disagreement, by definition.
+
+    RSSM.step samples from the prior on every call, so without a seeded
+    generator each member draws different noise and the detector reports spread
+    where there is no model difference at all. Measured at 0.0897 on a toy model
+    before this was fixed -- on an easy task, where members really do agree,
+    that noise is the entire signal.
+    """
+    model = _rssm_model()
+    det = EnsembleDisagreementDetector([model] * 5, env_factory=_env_factory)
+    assert np.allclose(det.score_from_seed(seed=7, horizon=10), 0.0)
+
+
+def test_genuinely_different_stochastic_members_do_disagree():
+    """The counterpart: seeding the noise must not flatten real disagreement."""
+    members = [_rssm_model(seed=s) for s in range(3)]
+    det = EnsembleDisagreementDetector(members, env_factory=_env_factory)
+    assert det.score_from_seed(seed=7, horizon=10).mean() > 0.0

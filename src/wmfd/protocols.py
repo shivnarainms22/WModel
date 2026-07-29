@@ -16,6 +16,17 @@ class WorldModel(Protocol):
 
     latent_dim: int
 
+    def reset(self, seed: int | None = None) -> None:
+        """Return to a fresh rollout state, pinning any sampling to `seed`.
+
+        Required rather than optional. A stochastic model that draws from the
+        global RNG makes divergence labels irreproducible and makes ensemble
+        spread measure sampling noise instead of model disagreement -- and the
+        deterministic stubs cannot catch either, because they sample nothing.
+        Declaring it here makes the omission a type error.
+        """
+        ...
+
     def encode(self, obs: np.ndarray) -> np.ndarray: ...
 
     def step(self, latent: np.ndarray, action: np.ndarray) -> np.ndarray: ...

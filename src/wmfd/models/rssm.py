@@ -88,6 +88,23 @@ class RSSM(nn.Module):
             nn.Linear(self.latent_dim, h), nn.ELU(), nn.Linear(h, config.state_dim)
         )
 
+        # None means "draw from the global RNG", which is what training wants --
+        # train() seeds globally once per member. Evaluation sets this instead,
+        # so a rollout's noise depends on the rollout seed and nothing else.
+        self._generator: torch.Generator | None = None
+
+    def set_sampling_seed(self, seed: int) -> None:
+        """Pin prior/posterior sampling to a stream derived from `seed`.
+
+        Rollouts must be reproducible: onsets come from thresholding divergence,
+        so noise drawn from the shared global RNG makes the ground-truth labels
+        depend on whatever ran beforehand. It also breaks the ensemble detector,
+        which attributes member spread to the models -- true only when every
+        member draws the same noise.
+        """
+        device = next(self.parameters()).device
+        self._generator = torch.Generator(device=device).manual_seed(int(seed))
+
     # -- latent plumbing -------------------------------------------------
 
     def _split(self, latent: Tensor) -> tuple[Tensor, Tensor]:
@@ -98,9 +115,11 @@ class RSSM(nn.Module):
         mean, raw_std = params.chunk(2, dim=-1)
         return mean, torch.nn.functional.softplus(raw_std) + self.config.min_std
 
-    @staticmethod
-    def _sample(mean: Tensor, std: Tensor) -> Tensor:
-        return mean + std * torch.randn_like(std)
+    def _sample(self, mean: Tensor, std: Tensor) -> Tensor:
+        noise = torch.randn(
+            std.shape, generator=self._generator, device=std.device, dtype=std.dtype
+        )
+        return mean + std * noise
 
     # -- WorldModel surface ----------------------------------------------
 
