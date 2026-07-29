@@ -171,4 +171,6 @@ def auroc_ci_low(auroc: float, *, n_positive: int, n_negative: int, z: float = 1
         + (n_positive - 1) * (q1 - auroc**2)
         + (n_negative - 1) * (q2 - auroc**2)
     ) / (n_positive * n_negative)
-    return float(auroc - z * np.sqrt(max(variance, 0.0)))
+    # Clamped because an AUROC lives in [0, 1]; the normal approximation does
+    # not know that and runs off the end on the thinnest cells.
+    return float(np.clip(auroc - z * np.sqrt(max(variance, 0.0)), 0.0, 1.0))

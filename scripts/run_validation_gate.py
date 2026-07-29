@@ -34,37 +34,20 @@ from wmfd.detectors.trivial import (
     ReconstructionErrorDetector,
     StepIndexDetector,
 )
-from wmfd.eval.harness import evaluate_detectors, format_results
+from wmfd.eval.gate import evaluate_gate
+from wmfd.eval.harness import (
+    derive_taus,
+    describe_divergence,
+    evaluate_detectors,
+    format_results,
+)
 from wmfd.models.bridge import TorchWorldModel
 from wmfd.models.rssm import RSSM, RSSMConfig
 from wmfd.models.train import TrainConfig, train
 from wmfd.rollout.paired import paired_rollout
+from wmfd.rollout.persist import save_traces
 
 LEAD_TIMES = [1, 5, 10, 25]
-
-# Percentiles of the observed divergence distribution, used to derive the tau
-# sweep. A hardcoded list cannot work: the usable band is narrow and depends on
-# how well the model actually trained. Too low and onset fires on step 0,
-# leaving no pre-onset window to predict in; too high and nothing ever diverges,
-# so every AUROC is NaN. The smoke run showed both failure modes inside one
-# fixed list. Deriving thresholds from the data keeps the sweep centred on the
-# band where the question is answerable.
-TAU_PERCENTILES = [50, 75, 90, 95, 99]
-
-
-def derive_taus(traces) -> list[float]:
-    """Thresholds at fixed percentiles of pooled per-step divergence."""
-    pooled = np.concatenate([t.divergence for t in traces])
-    return [float(np.percentile(pooled, p)) for p in TAU_PERCENTILES]
-
-
-def describe_divergence(traces) -> str:
-    pooled = np.concatenate([t.divergence for t in traces])
-    quantiles = np.percentile(pooled, [0, 25, 50, 75, 90, 95, 99, 100])
-    labels = ["min", "p25", "p50", "p75", "p90", "p95", "p99", "max"]
-    return "divergence: " + "  ".join(
-        f"{name}={value:.4f}" for name, value in zip(labels, quantiles, strict=True)
-    )
 
 
 def check_data_arithmetic(args, *, max_epochs: float = 20.0) -> None:
@@ -188,8 +171,7 @@ def main() -> int:
             ),
             checkpoint_dir=args.out / f"member_{member}",
         )
-        if history:
-            print(f"  loss {history[0]:.4f} -> {np.mean(history[-50:]):.4f}")
+        print("  " + history.summarise())
         members.append(TorchWorldModel(model, device=args.device))
 
     print(f"generating {args.eval_rollouts} paired rollouts...")
@@ -208,45 +190,83 @@ def main() -> int:
         for seed in range(args.eval_rollouts)
     ]
 
+    # Every member now draws the same seeded noise, so this spread is model
+    # disagreement alone. A magnitude at or near zero means the members learned
+    # the same function and the detector has nothing to report -- worth seeing
+    # directly rather than inferring from an AUROC near chance.
+    spread = np.concatenate(ensemble_scores)
+    print(
+        f"  disagreement magnitude: mean={spread.mean():.6f} "
+        f"p50={np.percentile(spread, 50):.6f} max={spread.max():.6f}"
+    )
+
     detectors = [
         StepIndexDetector(),
         MotionEnergyDetector(),
         LatentDriftDetector(),
         ReconstructionErrorDetector(),
-        PrecomputedDetector(
-            ensemble.name, ensemble.relative_cost, traces, ensemble_scores
-        ),
+        PrecomputedDetector(ensemble.name, ensemble.relative_cost, traces, ensemble_scores),
     ]
 
     print("\n" + describe_divergence(traces))
     taus = args.taus if args.taus else derive_taus(traces)
     print("tau sweep: " + ", ".join(f"{t:.4f}" for t in taus))
 
-    results = evaluate_detectors(
-        traces, detectors, taus=taus, lead_times=LEAD_TIMES, persistence=2
-    )
+    results = evaluate_detectors(traces, detectors, taus=taus, lead_times=LEAD_TIMES, persistence=2)
     table = format_results(results)
     print("\n" + table)
 
+    # Provenance travels with the numbers. results.json used to hold the table
+    # and nothing else, so confirming which free_nats produced a run meant
+    # inferring it from the loss afterwards.
+    provenance = {
+        "env": args.env,
+        # Only meaningful for dmc; recording the unused argparse defaults would
+        # label a pendulum run "cartpole/swingup".
+        **({"domain": args.domain, "task": args.task} if args.env == "dmc" else {}),
+        "members": args.members,
+        "steps": args.steps,
+        "free_nats": args.free_nats,
+        "learning_rate": args.learning_rate,
+        "batch_size": args.batch_size,
+        "seq_len": args.seq_len,
+        "deter_dim": args.deter_dim,
+        "stoch_dim": args.stoch_dim,
+        "hidden_dim": args.hidden_dim,
+        "eval_rollouts": args.eval_rollouts,
+        "eval_horizon": args.eval_horizon,
+        "train_trajectories": args.train_trajectories,
+        "train_horizon": args.train_horizon,
+        "gate_auroc": args.gate_auroc,
+        "taus": [float(t) for t in taus],
+    }
+
     (args.out / "results.txt").write_text(table, encoding="utf-8")
     (args.out / "results.json").write_text(
-        json.dumps([r.__dict__ for r in results], indent=2), encoding="utf-8"
+        json.dumps({"provenance": provenance, "results": [r.__dict__ for r in results]}, indent=2),
+        encoding="utf-8",
     )
 
-    ensemble_rows = [
-        r for r in results if r.detector == "ensemble_disagreement" and not np.isnan(r.auroc)
-    ]
-    best = max((r.auroc for r in ensemble_rows), default=float("nan"))
-    passed = bool(ensemble_rows) and best > args.gate_auroc
+    # Keeping the rollouts makes any later change to a metric, threshold, or
+    # lead time a CPU rescore instead of another round of cluster jobs. The
+    # ensemble scores must ride along: they cannot be recomputed from a trace.
+    save_traces(
+        args.out / "traces.npz",
+        traces,
+        precomputed_scores={ensemble.name: ensemble_scores},
+        metadata=provenance,
+    )
+    print(f"\nwrote traces to {args.out / 'traces.npz'} (rescore with scripts/rescore.py)")
 
-    print(f"\nbest ensemble AUROC: {best:.4f} (gate: > {args.gate_auroc})")
-    print("GATE PASSED" if passed else "GATE FAILED")
-    if not passed:
+    verdict = evaluate_gate(results, detector=ensemble.name, threshold=args.gate_auroc)
+    print("\n" + verdict.describe())
+    if not verdict.passed:
         print(
             "A failure here is the harness or the training, not a finding. "
-            "Check held-out reconstruction loss before touching any threshold."
+            "Check the reconstruction/KL split and the disagreement magnitude "
+            "above before touching any threshold."
         )
-    return 0 if passed else 1
+    return 0 if verdict.passed else 1
 
 
 if __name__ == "__main__":

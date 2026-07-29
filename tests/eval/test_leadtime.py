@@ -160,3 +160,18 @@ def test_auroc_rejects_length_mismatch():
     """One score array but two onsets is a caller bug, not a silent zip truncation."""
     with pytest.raises(ValueError, match="length"):
         leadtime_auroc([np.array([0.1, 0.2])], [5, 3], k=1)
+
+
+def test_confidence_bound_stays_inside_the_unit_interval():
+    """A thin cell drives the normal approximation past 0; AUROC cannot go there."""
+    from wmfd.eval.leadtime import auroc_ci_low
+
+    assert auroc_ci_low(0.28, n_positive=1, n_negative=39) == 0.0
+    assert 0.0 <= auroc_ci_low(0.99, n_positive=2, n_negative=50) <= 1.0
+
+
+def test_confidence_bound_is_nan_without_both_classes():
+    from wmfd.eval.leadtime import auroc_ci_low
+
+    assert np.isnan(auroc_ci_low(0.8, n_positive=0, n_negative=10))
+    assert np.isnan(auroc_ci_low(float("nan"), n_positive=10, n_negative=10))

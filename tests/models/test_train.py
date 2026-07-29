@@ -4,7 +4,13 @@ import torch
 
 from wmfd.data.replay import ReplayBuffer, Trajectory
 from wmfd.models.rssm import RSSM, RSSMConfig
-from wmfd.models.train import TrainConfig, load_checkpoint, save_checkpoint, train
+from wmfd.models.train import (
+    TrainConfig,
+    TrainHistory,
+    load_checkpoint,
+    save_checkpoint,
+    train,
+)
 
 STATE_DIM, ACTION_DIM = 5, 2
 
@@ -70,7 +76,7 @@ def test_training_returns_one_loss_per_step(tmp_path):
 
 def test_training_reduces_loss(tmp_path):
     history = train(_model(), _buffer(), _config(steps=120), checkpoint_dir=tmp_path)
-    assert np.mean(history[-20:]) < np.mean(history[:20])
+    assert np.mean(history.total[-20:]) < np.mean(history.total[:20])
 
 
 def test_checkpoint_is_written(tmp_path):
@@ -113,8 +119,8 @@ def test_interrupted_run_resumes_to_the_same_loss_trajectory(tmp_path):
     first = train(model, _buffer(), _config(steps=6, checkpoint_every=6), checkpoint_dir=split_dir)
     resumed = train(_model(seed=99), _buffer(), _config(steps=12), checkpoint_dir=split_dir)
 
-    assert np.allclose(first, uninterrupted[:6], atol=1e-5)
-    assert np.allclose(resumed, uninterrupted[6:], atol=1e-5)
+    assert np.allclose(first.total, uninterrupted.total[:6], atol=1e-5)
+    assert np.allclose(resumed.total, uninterrupted.total[6:], atol=1e-5)
 
 
 def test_resume_from_empty_directory_starts_fresh(tmp_path):
@@ -126,7 +132,7 @@ def test_resume_from_empty_directory_starts_fresh(tmp_path):
 def test_resume_past_the_step_budget_does_no_work(tmp_path):
     train(_model(), _buffer(), _config(steps=6, checkpoint_every=6), checkpoint_dir=tmp_path)
     again = train(_model(seed=99), _buffer(), _config(steps=6), checkpoint_dir=tmp_path)
-    assert again == []
+    assert len(again) == 0
 
 
 def test_save_is_atomic_leaving_no_temp_file(tmp_path):
@@ -192,3 +198,42 @@ def test_batch_tensors_follow_the_model_device(tmp_path):
 
     param_device = next(model.parameters()).device
     assert seen and all(d == param_device for d in seen)
+
+
+def test_history_records_the_loss_split(tmp_path):
+    """Both terms are computed anyway; recording only the total hid the KL floor."""
+    history = train(_model(), _buffer(), _config(steps=5), checkpoint_dir=tmp_path)
+    assert len(history.reconstruction) == 5
+    assert len(history.kl) == 5
+    for total, recon, kl in zip(history.total, history.reconstruction, history.kl, strict=True):
+        assert total == pytest.approx(recon + kl, rel=1e-5)
+
+
+def test_summarise_warns_when_the_kl_is_pinned():
+    """A motionless KL means free_nats is above what the task needs.
+
+    cartpole/swingup trained with recon ~0.08 against a 1.0-nat floor: the term
+    was constant, its gradient zero, the prior never trained, and all five
+    members collapsed onto the same solution.
+    """
+    pinned = TrainHistory(total=[1.08] * 60, reconstruction=[0.08] * 60, kl=[1.0] * 60)
+    assert "kl pinned at 1.0000" in pinned.summarise()
+
+
+def test_summarise_is_quiet_when_the_kl_is_training():
+    moving = TrainHistory(
+        total=[3.0 - 0.01 * i for i in range(60)],
+        reconstruction=[2.0 - 0.005 * i for i in range(60)],
+        kl=[1.0 - 0.005 * i for i in range(60)],
+    )
+    assert "WARNING" not in moving.summarise()
+
+
+def test_summarise_reports_all_three_terms():
+    history = TrainHistory(total=[2.0, 1.0], reconstruction=[1.5, 0.6], kl=[0.5, 0.4])
+    text = history.summarise()
+    assert "loss" in text and "recon" in text and "kl" in text
+
+
+def test_summarise_handles_a_run_that_did_no_work():
+    assert TrainHistory([], [], []).summarise() == "no steps executed"

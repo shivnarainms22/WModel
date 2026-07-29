@@ -20,12 +20,49 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import torch
 
 from wmfd.data.replay import ReplayBuffer
 from wmfd.models.rssm import RSSM
 
 CHECKPOINT_NAME = "checkpoint.pt"
+
+
+@dataclass(frozen=True)
+class TrainHistory:
+    """Per-step losses, kept split rather than summed.
+
+    Only the total used to be recorded, which made a pinned KL floor invisible:
+    diagnosing one meant inferring the split from the total after the fact, and
+    confirming a `free_nats` override meant reasoning about whether the total
+    could have fallen below the old floor. Both terms are computed anyway.
+    """
+
+    total: list[float]
+    reconstruction: list[float]
+    kl: list[float]
+
+    def __len__(self) -> int:
+        return len(self.total)
+
+    def summarise(self, *, tail: int = 50) -> str:
+        """First and final losses, with the KL floor called out when it bites."""
+        if not self.total:
+            return "no steps executed"
+
+        def ends(values: list[float]) -> str:
+            return f"{values[0]:.4f} -> {float(np.mean(values[-tail:])):.4f}"
+
+        line = f"loss {ends(self.total)} | recon {ends(self.reconstruction)} | kl {ends(self.kl)}"
+        # A KL sitting motionless is the signature of a free_nats floor set above
+        # what the task needs: the term is constant, its gradient is zero, and
+        # the prior never trains. Every ensemble member then collapses onto the
+        # same solution and their disagreement carries nothing.
+        recent = self.kl[-tail:]
+        if len(recent) > 1 and float(np.ptp(recent)) < 1e-6:
+            line += f"  [WARNING: kl pinned at {recent[-1]:.4f}, prior is not training]"
+        return line
 
 
 @dataclass(frozen=True)
@@ -114,7 +151,7 @@ def train(
     config: TrainConfig,
     *,
     checkpoint_dir: Path,
-) -> list[float]:
+) -> TrainHistory:
     """Train `model`, resuming from `checkpoint_dir` if a checkpoint is present.
 
     Idempotent by design: pointed at an existing checkpoint it resumes, pointed
@@ -134,7 +171,7 @@ def train(
     else:
         torch.manual_seed(config.seed)
 
-    history: list[float] = []
+    history = TrainHistory([], [], [])
     model.train()
 
     # Follow the model onto its device. The caller may have moved it to CUDA;
@@ -160,7 +197,9 @@ def train(
         torch.nn.utils.clip_grad_norm_(model.parameters(), config.grad_clip)
         optimizer.step()
 
-        history.append(float(losses.total.item()))
+        history.total.append(float(losses.total.item()))
+        history.reconstruction.append(float(losses.reconstruction.item()))
+        history.kl.append(float(losses.kl.item()))
 
         completed = step + 1
         if completed % config.checkpoint_every == 0 or completed == config.steps:
