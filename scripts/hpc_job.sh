@@ -48,10 +48,15 @@ RUN_DIR="${SCRATCH}/WModel/runs/${RUN_NAME}"
 mkdir -p "${RUN_DIR}" "${LOG_DIR}"
 
 echo "=== ${RUN_NAME} | job ${SLURM_JOB_ID} | array idx ${IDX} | $(date) ==="
-echo "  task    : ${DOMAIN}/${TASK}"
-echo "  members : ${MEMBERS:-5}"
-echo "  steps   : ${STEPS:-5000}"
-echo "  run_dir : ${RUN_DIR}"
+echo "  task      : ${DOMAIN}/${TASK}"
+echo "  members   : ${MEMBERS:-5}"
+echo "  steps     : ${STEPS:-5000}"
+# Every override the job accepts is echoed. FREE_NATS was missing, and after
+# the 2026-07-28 cartpole reruns there was no way to confirm from the log which
+# floor had actually been used -- it had to be inferred from the total loss.
+echo "  free_nats : ${FREE_NATS:-1.0}"
+echo "  rollouts  : ${EVAL_ROLLOUTS:-1000}"
+echo "  run_dir   : ${RUN_DIR}"
 echo
 
 # ---------- environment ----------
@@ -112,9 +117,64 @@ export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 # Matters under --requeue: a preempted-then-requeued job must not redo finished
 # work, and per-member training already resumes from its own checkpoint.
 
+# The done-check must key on the CONFIG that produced the results, not on the
+# file merely existing. RUN_DIR is named for the task alone, so a 2-member
+# 500-step probe used to satisfy the check for the 5-member 5000-step
+# production job on the same task: the job exited 0 and left probe numbers
+# labelled as production. Hit on 2026-07-24 with array 8686887_0.
 if [[ -f "${RUN_DIR}/results.json" ]]; then
-    echo "results.json already present for ${RUN_NAME} — nothing to do."
-    exit 0
+    VERDICT=$(MEMBERS="${MEMBERS:-5}" STEPS="${STEPS:-5000}" \
+              FREE_NATS="${FREE_NATS:-1.0}" EVAL_ROLLOUTS="${EVAL_ROLLOUTS:-1000}" \
+              python - "${RUN_DIR}/results.json" <<'PYEOF'
+import json
+import os
+import sys
+
+want = {
+    "members": int(os.environ["MEMBERS"]),
+    "steps": int(os.environ["STEPS"]),
+    "free_nats": float(os.environ["FREE_NATS"]),
+    "eval_rollouts": int(os.environ["EVAL_ROLLOUTS"]),
+}
+try:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        payload = json.load(handle)
+except Exception as exc:  # unreadable results are not completed results
+    print(f"MISMATCH results.json is unreadable ({exc})")
+    raise SystemExit(0)
+
+# Runs from before provenance stored a bare list of rows. Their scale cannot be
+# recovered, and the member checkpoints beside them would be resumed under
+# whatever free_nats produced them, so they are refused rather than reused.
+provenance = payload.get("provenance") if isinstance(payload, dict) else None
+if not provenance:
+    print("MISMATCH results.json predates provenance, so its config is unknown")
+    raise SystemExit(0)
+
+differs = [
+    f"{key} on disk={provenance.get(key)!r} requested={value!r}"
+    for key, value in want.items()
+    if provenance.get(key) != value
+]
+print("DONE" if not differs else "MISMATCH " + "; ".join(differs))
+PYEOF
+)
+
+    case "${VERDICT}" in
+        DONE)
+            echo "results.json matches the requested config — nothing to do."
+            exit 0
+            ;;
+        *)
+            # Never overwritten in place: member_N/checkpoint.pt would be
+            # RESUMED, so a model partly trained under a different free_nats
+            # carries into the new run and the loss curve blends two configs.
+            echo "ERROR: ${RUN_DIR} holds results this job cannot claim." >&2
+            echo "  ${VERDICT#MISMATCH }" >&2
+            echo "Clear it before rerunning:  rm -rf ${RUN_DIR}" >&2
+            exit 1
+            ;;
+    esac
 fi
 
 # ---------- run ----------
