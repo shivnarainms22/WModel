@@ -25,20 +25,42 @@ Console scripts are not on PATH in this environment — always invoke via `pytho
   and testable. Anything requiring CUDA is marked `@pytest.mark.gpu`; anything
   requiring dm_control is marked `@pytest.mark.dmc`.
 - Metric definitions live in NumPy, not Torch. Torch is plumbing only.
-- Rollout comparison requires seeded, reproducible env stepping. Determinism is a
-  correctness requirement — ground-truth divergence labels depend on it.
+- Rollout comparison requires seeded, reproducible env stepping **and seeded
+  model sampling**. Determinism is a correctness requirement — ground-truth
+  divergence labels depend on it. `WorldModel.reset(seed)` is required, not
+  optional: the RSSM samples its prior every step, and left on the global RNG it
+  made labels irreproducible and made ensemble spread measure its own noise.
 - `tau` (divergence threshold) is never defaulted. Callers must state it; results
   must be reported across a sweep.
 - Detectors must never read `trace.divergence` — that is the label they predict.
   Enforced by a test.
+- **`step_index` must read exactly 0.5000.** It is the clock alone, the designed
+  null. Any other value means the evaluation is confounded and no other row in
+  the table can be trusted — it read 0.3901 through the whole first production
+  sweep. Pinned by tests at both unit and harness level.
+- **Every metric needs a null test**: feed it something known to carry no
+  information and assert it measures exactly chance. Mechanical tests over
+  shapes and NaNs will not catch a confounded statistic. Beware fixtures too
+  deterministic to exercise the property — the stubs sample nothing, so they
+  cannot catch a sampling bug however many are added.
+- Expensive detectors are reported against a **cost-matched control**, not just
+  cheap baselines. For an N-member ensemble that is one model rolled N times
+  under different noise (`SampledDisagreementDetector`).
 - Never work on `main`.
 
 ## Layout
 `src/wmfd/divergence` — what counts as broken.
 `src/wmfd/eval` — how well a detector predicted it.
 `src/wmfd/detectors` — the signals.
-`src/wmfd/rollout` — orchestration.
+`src/wmfd/rollout` — orchestration, and trace persistence.
 `src/wmfd/testing` — stubs with injectable divergence, used by every test.
+
+## Rescoring instead of re-running
+Every gate run writes `traces.npz` beside its results. `python scripts/rescore.py
+<run_dir>` replays the entire sweep on CPU in seconds and reproduces the gate
+verdict exactly. **Any change to a metric, threshold, or lead time is a rescore,
+never a new GPU job.** Only a change to the models, the rollouts, or a detector
+that must roll models forward (the two disagreement detectors) needs the cluster.
 
 ## Git
 - **No `Co-Authored-By` trailer in commits.** The user asked for this on TinyLM
