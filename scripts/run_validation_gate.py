@@ -4,13 +4,22 @@
 Trains an RSSM ensemble, generates paired real-vs-imagined rollouts, and scores
 every detector across the full threshold and lead-time sweep.
 
-**Gate criterion:** ensemble disagreement reaches AUROC clearly above chance
-(default > 0.65) at some lead time, for at least one `tau` in the sweep.
+**Gate criterion:** ensemble disagreement clears AUROC 0.65 by default at some
+lead time and `tau` -- judged on the lower confidence bound, not the point
+estimate, because the sweep reports ~40 cells and taking the best of them
+otherwise selects whichever rests on the fewest positives.
 
 **What this deliberately does not assert:** that the ensemble beats the trivial
-baselines. That is the research question. Encoding the hoped-for answer as a
-passing condition would assume the conclusion — the gate only checks that the
-harness recovers a non-trivial signal where published work found one.
+baselines, or its own cost-matched control. That is the research question.
+Encoding the hoped-for answer as a passing condition would assume the
+conclusion — the gate only checks that the harness recovers a non-trivial
+signal where published work found one.
+
+**How to read the table.** `step_index` is the clock alone and must measure
+0.5000; anything else means the evaluation is confounded and no other row can
+be trusted. `sampled_disagreement` is the ensemble's matched-cost control --
+one model rolled the same number of times under different noise. If it scores
+alike, the ensemble's extra training bought nothing that sampling did not.
 
 Usage:
     python scripts/run_validation_gate.py --env pendulum --members 5
@@ -26,7 +35,10 @@ import numpy as np
 import torch
 
 from wmfd.data.collect import collect_trajectories
-from wmfd.detectors.ensemble import EnsembleDisagreementDetector
+from wmfd.detectors.ensemble import (
+    EnsembleDisagreementDetector,
+    SampledDisagreementDetector,
+)
 from wmfd.detectors.precomputed import PrecomputedDetector
 from wmfd.detectors.trivial import (
     LatentDriftDetector,
@@ -171,7 +183,7 @@ def main() -> int:
             ),
             checkpoint_dir=args.out / f"member_{member}",
         )
-        print("  " + history.summarise())
+        print("  " + history.summarise(free_nats=args.free_nats))
         members.append(TorchWorldModel(model, device=args.device))
 
     print(f"generating {args.eval_rollouts} paired rollouts...")
@@ -190,15 +202,31 @@ def main() -> int:
         for seed in range(args.eval_rollouts)
     ]
 
-    # Every member now draws the same seeded noise, so this spread is model
-    # disagreement alone. A magnitude at or near zero means the members learned
-    # the same function and the detector has nothing to report -- worth seeing
-    # directly rather than inferring from an AUROC near chance.
-    spread = np.concatenate(ensemble_scores)
-    print(
-        f"  disagreement magnitude: mean={spread.mean():.6f} "
-        f"p50={np.percentile(spread, 50):.6f} max={spread.max():.6f}"
+    # The cost-matched control: one model rolled `members` times under differing
+    # noise, for exactly the ensemble's budget. Computed here rather than added
+    # later because, like the ensemble, it needs the trained models and cannot
+    # be recovered from a saved trace.
+    print(f"computing sampled disagreement ({args.members} samples, one model)...")
+    sampled = SampledDisagreementDetector(
+        members[0], n_samples=args.members, env_factory=env_factory
     )
+    sampled_scores = [
+        sampled.score_from_seed(seed=seed, horizon=args.eval_horizon)
+        for seed in range(args.eval_rollouts)
+    ]
+
+    # Every member now draws the same seeded noise, so the ensemble spread is
+    # model disagreement alone. Near zero means the members learned the same
+    # function and the detector has nothing to report at any threshold -- worth
+    # seeing directly rather than inferring from an AUROC near chance. Read the
+    # two magnitudes together: an ensemble spread at or below the sampling
+    # spread means five trained models bought nothing over one sampled five times.
+    for label, scores in (("ensemble", ensemble_scores), ("sampled ", sampled_scores)):
+        pooled = np.concatenate(scores)
+        print(
+            f"  {label} disagreement magnitude: mean={pooled.mean():.6f} "
+            f"p50={np.percentile(pooled, 50):.6f} max={pooled.max():.6f}"
+        )
 
     detectors = [
         StepIndexDetector(),
@@ -206,6 +234,7 @@ def main() -> int:
         LatentDriftDetector(),
         ReconstructionErrorDetector(),
         PrecomputedDetector(ensemble.name, ensemble.relative_cost, traces, ensemble_scores),
+        PrecomputedDetector(sampled.name, sampled.relative_cost, traces, sampled_scores),
     ]
 
     print("\n" + describe_divergence(traces))
@@ -253,7 +282,10 @@ def main() -> int:
     save_traces(
         args.out / "traces.npz",
         traces,
-        precomputed_scores={ensemble.name: ensemble_scores},
+        precomputed_scores={
+            ensemble.name: ensemble_scores,
+            sampled.name: sampled_scores,
+        },
         metadata=provenance,
     )
     print(f"\nwrote traces to {args.out / 'traces.npz'} (rescore with scripts/rescore.py)")

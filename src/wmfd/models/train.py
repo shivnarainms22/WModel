@@ -46,8 +46,13 @@ class TrainHistory:
     def __len__(self) -> int:
         return len(self.total)
 
-    def summarise(self, *, tail: int = 50) -> str:
-        """First and final losses, with the KL floor called out when it bites."""
+    def summarise(self, *, tail: int = 50, free_nats: float | None = None) -> str:
+        """First and final losses, with the KL floor called out when it bites.
+
+        Pass `free_nats` to make the floor check exact. A clamped KL does not
+        sit perfectly still -- it hovers a hair above the floor -- so testing
+        for a motionless series alone misses it.
+        """
         if not self.total:
             return "no steps executed"
 
@@ -55,13 +60,23 @@ class TrainHistory:
             return f"{values[0]:.4f} -> {float(np.mean(values[-tail:])):.4f}"
 
         line = f"loss {ends(self.total)} | recon {ends(self.reconstruction)} | kl {ends(self.kl)}"
-        # A KL sitting motionless is the signature of a free_nats floor set above
-        # what the task needs: the term is constant, its gradient is zero, and
-        # the prior never trains. Every ensemble member then collapses onto the
-        # same solution and their disagreement carries nothing.
+
+        # A KL resting on the floor is the signature of free_nats set above what
+        # the task needs: the term is constant in the region that matters, its
+        # gradient is zero, and the prior never trains. Every ensemble member
+        # then collapses onto the same solution and their disagreement carries
+        # nothing -- which is how cartpole came back at exactly chance.
         recent = self.kl[-tail:]
-        if len(recent) > 1 and float(np.ptp(recent)) < 1e-6:
-            line += f"  [WARNING: kl pinned at {recent[-1]:.4f}, prior is not training]"
+        if not recent:
+            return line
+        settled = float(np.mean(recent))
+        if free_nats is not None and free_nats > 0 and settled <= free_nats * 1.01:
+            line += (
+                f"  [WARNING: kl {settled:.4f} is resting on the free_nats floor "
+                f"{free_nats:g}; the prior is not training]"
+            )
+        elif len(recent) > 1 and float(np.ptp(recent)) < 1e-6:
+            line += f"  [WARNING: kl frozen at {settled:.4f}; the prior is not training]"
         return line
 
 

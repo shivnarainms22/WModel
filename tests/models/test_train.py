@@ -217,7 +217,26 @@ def test_summarise_warns_when_the_kl_is_pinned():
     members collapsed onto the same solution.
     """
     pinned = TrainHistory(total=[1.08] * 60, reconstruction=[0.08] * 60, kl=[1.0] * 60)
-    assert "kl pinned at 1.0000" in pinned.summarise()
+    assert "frozen at 1.0000" in pinned.summarise()
+    assert "resting on the free_nats floor 1" in pinned.summarise(free_nats=1.0)
+
+
+def test_summarise_catches_a_kl_hovering_just_above_the_floor():
+    """The real signature. A clamped KL jitters; it is never perfectly still.
+
+    Measured on a pendulum smoke run: free_nats=0.1 with the KL settling to
+    0.1003. Testing only for a motionless series missed it entirely.
+    """
+    rng = np.random.default_rng(0)
+    kl = [0.1 + abs(float(rng.normal(scale=3e-4))) for _ in range(60)]
+    hovering = TrainHistory(total=[0.13] * 60, reconstruction=[0.03] * 60, kl=kl)
+    assert "resting on the free_nats floor" in hovering.summarise(free_nats=0.1)
+
+
+def test_summarise_is_quiet_when_the_kl_clears_the_floor():
+    kl = [1.0 - 0.005 * i for i in range(60)]
+    healthy = TrainHistory(total=[2.0] * 60, reconstruction=[1.0] * 60, kl=kl)
+    assert "WARNING" not in healthy.summarise(free_nats=0.1)
 
 
 def test_summarise_is_quiet_when_the_kl_is_training():

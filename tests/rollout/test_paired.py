@@ -207,3 +207,38 @@ def test_different_seeds_still_give_different_rollouts():
     a = paired_rollout(StubEnv(dim=3), model, horizon=10, seed=1)
     b = paired_rollout(StubEnv(dim=3), model, horizon=10, seed=2)
     assert not np.array_equal(a.imagined_states, b.imagined_states)
+
+
+def _stochastic_model():
+    import torch
+
+    from wmfd.models.bridge import TorchWorldModel
+    from wmfd.models.rssm import RSSM, RSSMConfig
+
+    torch.manual_seed(0)
+    return TorchWorldModel(
+        RSSM(RSSMConfig(state_dim=3, action_dim=3, deter_dim=16, stoch_dim=4, hidden_dim=16))
+    )
+
+
+def test_model_seed_varies_sampling_while_holding_actions_fixed():
+    """Separating the two streams is what makes a cost-matched control possible.
+
+    Ensemble disagreement needs every member on the same actions AND the same
+    noise, so spread isolates the models. Its matched-cost counterpart needs one
+    model on the same actions and DIFFERENT noise, so spread isolates sampling.
+    """
+    model = _stochastic_model()
+    a = paired_rollout(StubEnv(dim=3), model, horizon=10, seed=5, model_seed=1)
+    b = paired_rollout(StubEnv(dim=3), model, horizon=10, seed=5, model_seed=2)
+
+    np.testing.assert_array_equal(a.actions, b.actions)
+    np.testing.assert_array_equal(a.real_states, b.real_states)
+    assert not np.array_equal(a.imagined_states, b.imagined_states)
+
+
+def test_model_seed_defaults_to_the_rollout_seed():
+    model = _stochastic_model()
+    a = paired_rollout(StubEnv(dim=3), model, horizon=10, seed=5)
+    b = paired_rollout(StubEnv(dim=3), model, horizon=10, seed=5, model_seed=5)
+    np.testing.assert_array_equal(a.imagined_states, b.imagined_states)

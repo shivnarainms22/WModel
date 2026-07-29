@@ -1,7 +1,10 @@
 import numpy as np
 import pytest
 
-from wmfd.detectors.ensemble import EnsembleDisagreementDetector
+from wmfd.detectors.ensemble import (
+    EnsembleDisagreementDetector,
+    SampledDisagreementDetector,
+)
 from wmfd.testing.stub import StubEnv, StubWorldModel
 
 
@@ -102,3 +105,55 @@ def test_genuinely_different_stochastic_members_do_disagree():
     members = [_rssm_model(seed=s) for s in range(3)]
     det = EnsembleDisagreementDetector(members, env_factory=_env_factory)
     assert det.score_from_seed(seed=7, horizon=10).mean() > 0.0
+
+
+def test_sampled_disagreement_costs_the_same_as_the_ensemble_it_controls():
+    """The whole point of the control is that the budgets match exactly."""
+    model = _rssm_model()
+    ensemble = EnsembleDisagreementDetector([model] * 5, env_factory=_env_factory)
+    sampled = SampledDisagreementDetector(model, n_samples=5, env_factory=_env_factory)
+    assert sampled.relative_cost == ensemble.relative_cost
+
+
+def test_sampled_disagreement_measures_sampling_noise_on_one_model():
+    """A stochastic model disagrees with itself; that is the quantity wanted."""
+    sampled = SampledDisagreementDetector(_rssm_model(), n_samples=5, env_factory=_env_factory)
+    assert sampled.score_from_seed(seed=3, horizon=10).mean() > 0.0
+
+
+def test_a_deterministic_model_samples_no_disagreement():
+    """No sampling means no noise, so the control correctly reports nothing."""
+    sampled = SampledDisagreementDetector(
+        StubWorldModel(dim=3, drift_start=2, drift_rate=0.3),
+        n_samples=4,
+        env_factory=_env_factory,
+    )
+    assert np.allclose(sampled.score_from_seed(seed=3, horizon=8), 0.0)
+
+
+def test_sampled_disagreement_is_reproducible():
+    def build():
+        return SampledDisagreementDetector(_rssm_model(), n_samples=4, env_factory=_env_factory)
+
+    np.testing.assert_array_equal(
+        build().score_from_seed(seed=2, horizon=8),
+        build().score_from_seed(seed=2, horizon=8),
+    )
+
+
+def test_different_eval_seeds_do_not_share_a_noise_stream():
+    """Offsetting by sample index keeps each rollout on its own stream."""
+    sampled = SampledDisagreementDetector(_rssm_model(), n_samples=3, env_factory=_env_factory)
+    a = sampled.score_from_seed(seed=1, horizon=8)
+    b = sampled.score_from_seed(seed=2, horizon=8)
+    assert not np.array_equal(a, b)
+
+
+def test_sampled_score_length_matches_horizon():
+    sampled = SampledDisagreementDetector(_rssm_model(), n_samples=3, env_factory=_env_factory)
+    assert sampled.score_from_seed(seed=0, horizon=9).size == 9
+
+
+def test_sampling_rejects_fewer_than_two_rollouts():
+    with pytest.raises(ValueError, match="at least 2"):
+        SampledDisagreementDetector(_rssm_model(), n_samples=1, env_factory=_env_factory)

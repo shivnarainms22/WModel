@@ -82,8 +82,10 @@ def main() -> int:
         ReconstructionErrorDetector(),
     ]
     for name, scores in loaded.precomputed_scores.items():
-        # An ensemble costs one forward pass per member; recover the member
-        # count from provenance so the cost column stays honest offline.
+        # Both disagreement detectors cost one forward pass per rollout, and the
+        # control is sized to the ensemble it controls, so both come to
+        # `members`. Recovered from provenance so the cost column, and therefore
+        # the matched-cost comparison, stays honest offline.
         members = float(loaded.metadata.get("members", 1))
         detectors.append(
             PrecomputedDetector(name, ENSEMBLE_COST_PER_MEMBER * members, traces, scores)

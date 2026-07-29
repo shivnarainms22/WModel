@@ -33,20 +33,32 @@ class PairedTrace:
         return int(self.divergence.size)
 
 
-def paired_rollout(env: EnvAdapter, model: WorldModel, *, horizon: int, seed: int) -> PairedTrace:
+def paired_rollout(
+    env: EnvAdapter,
+    model: WorldModel,
+    *,
+    horizon: int,
+    seed: int,
+    model_seed: int | None = None,
+) -> PairedTrace:
     """Roll env and model forward together under a shared seeded action sequence.
 
     The model is reset with the same `seed` as the environment, so a stochastic
     model's sampling is reproducible too. Without that, `divergence` -- and
     therefore every onset and every label derived from it -- changes between
     runs of identical inputs.
+
+    `model_seed` separates the sampling stream from the action stream, which is
+    what lets the two disagreement detectors mean different things. Holding it
+    equal across an ensemble makes spread attributable to the models; varying it
+    on a single model makes spread attributable to sampling, at the same cost.
     """
     if horizon < 1:
         raise ValueError(f"horizon must be >= 1, got {horizon}")
 
     rng = np.random.default_rng(seed)
     obs = env.reset(seed)
-    model.reset(seed)
+    model.reset(seed if model_seed is None else model_seed)
     latent = model.encode(obs)
 
     real: list[np.ndarray] = []
