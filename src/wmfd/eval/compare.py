@@ -1,0 +1,174 @@
+"""Comparing detectors without letting the sweep pick the winner.
+
+Reporting each detector's best cell out of ~40 is not a comparison. It is a
+maximum taken separately for each detector, which favours whichever one varies
+most across the sweep, and it lands different detectors on different thresholds
+and lead times -- so the numbers being set side by side were never measured
+under the same conditions. On the first corrected run that framing put
+`latent_drift` at 0.9039 against the ensemble's 0.7984 without establishing
+that the two were ever evaluated at the same operating point.
+
+Three views replace it, all paired:
+
+  - **A reference cell**, chosen by a rule that cannot see any detector's
+    score, at which every detector is read together.
+  - **Win counts across every cell**, which a maximum cannot fake.
+  - **A cost frontier** at the reference cell: the best bound available at or
+    below each price. This is the question a practitioner actually has -- not
+    "which detector is best" but "does paying more buy anything".
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+import numpy as np
+
+from wmfd.eval.harness import DetectorResult
+
+
+@dataclass(frozen=True)
+class Cell:
+    """One operating point of the sweep."""
+
+    tau: float
+    lead_time: int
+
+
+@dataclass(frozen=True)
+class FrontierPoint:
+    """The best bound purchasable at or below `cost`."""
+
+    cost: float
+    detector: str
+    auroc_ci_low: float
+    #: True when this tier beats every cheaper one, i.e. the extra spend earned
+    #: something. False means the cheaper incumbent carried forward unbeaten.
+    improved: bool
+
+
+def _defined(row: DetectorResult) -> bool:
+    return not np.isnan(row.auroc_ci_low)
+
+
+def reference_cell(results: Sequence[DetectorResult], *, lead_time: int = 5) -> Cell:
+    """The densest cell at `lead_time`, chosen by comparable-pair count.
+
+    `n_pairs` is a function of the labels alone -- it depends on `tau` and the
+    lead time, never on what any detector scored. Selecting on it therefore
+    cannot favour a detector, which is what makes this a defensible fixed
+    operating point rather than another maximum.
+    """
+    rows = [r for r in results if r.lead_time == lead_time]
+    if not rows:
+        available = sorted({r.lead_time for r in results})
+        raise ValueError(f"no cells at lead time {lead_time}; sweep has {available}")
+    densest = max(rows, key=lambda r: r.n_pairs)
+    return Cell(tau=densest.tau, lead_time=lead_time)
+
+
+def rank_at_cell(results: Sequence[DetectorResult], cell: Cell) -> list[DetectorResult]:
+    """Every detector at one operating point, best lower bound first.
+
+    Undefined cells sort last rather than being dropped: a detector that could
+    not be scored here is part of the picture.
+    """
+    rows = [r for r in results if r.tau == cell.tau and r.lead_time == cell.lead_time]
+    return sorted(
+        rows,
+        key=lambda r: (_defined(r), r.auroc_ci_low if _defined(r) else 0.0),
+        reverse=True,
+    )
+
+
+def win_counts(results: Sequence[DetectorResult]) -> dict[str, int]:
+    """How many cells of the sweep each detector wins outright.
+
+    The check on a max-selected table: a detector that tops one cell out of
+    forty and a detector that tops thirty look identical when only the best of
+    each is reported.
+    """
+    cells: dict[tuple[float, int], list[DetectorResult]] = {}
+    for row in results:
+        cells.setdefault((row.tau, row.lead_time), []).append(row)
+
+    tally: dict[str, int] = {}
+    for rows in cells.values():
+        scored = [r for r in rows if _defined(r)]
+        if not scored:
+            continue  # nothing was measurable here; not a win for anyone
+        winner = max(scored, key=lambda r: r.auroc_ci_low)
+        tally[winner.detector] = tally.get(winner.detector, 0) + 1
+    return tally
+
+
+def cost_frontier(ranked: Sequence[DetectorResult]) -> list[FrontierPoint]:
+    """Best bound at or below each price tier, cheapest tier first."""
+    scored = [r for r in ranked if _defined(r)]
+    if not scored:
+        return []
+
+    frontier: list[FrontierPoint] = []
+    best_so_far = -np.inf
+    for cost in sorted({r.relative_cost for r in scored}):
+        affordable = [r for r in scored if r.relative_cost <= cost]
+        best = max(affordable, key=lambda r: r.auroc_ci_low)
+        improved = bool(best.auroc_ci_low > best_so_far)
+        best_so_far = max(best_so_far, best.auroc_ci_low)
+        frontier.append(
+            FrontierPoint(
+                cost=cost,
+                detector=best.detector,
+                auroc_ci_low=best.auroc_ci_low,
+                improved=improved,
+            )
+        )
+    return frontier
+
+
+def format_comparison(
+    results: Sequence[DetectorResult], *, lead_time: int = 5, title: str = ""
+) -> str:
+    """The three paired views as one block of text."""
+    cell = reference_cell(results, lead_time=lead_time)
+    ranked = rank_at_cell(results, cell)
+    sample = ranked[0] if ranked else None
+
+    lines: list[str] = []
+    if title:
+        lines.append(f"== {title}")
+    lines.append(
+        f"reference cell: tau={cell.tau:.4f} k={cell.lead_time} "
+        f"({sample.n_positive if sample else 0} scoreable positives, "
+        f"{sample.n_pairs if sample else 0} pairs, "
+        f"{sample.n_dropped if sample else 0} rollouts dropped)"
+    )
+    lines.append("  rule: densest cell at this lead time; pair count cannot see any score")
+    lines.append("")
+    lines.append(f"  {'detector':<24} {'cost':>8} {'auroc':>8} {'ci_low':>8}")
+    for row in ranked:
+        auroc = "nan" if np.isnan(row.auroc) else f"{row.auroc:.4f}"
+        ci = "nan" if np.isnan(row.auroc_ci_low) else f"{row.auroc_ci_low:.4f}"
+        lines.append(f"  {row.detector:<24} {row.relative_cost:>8.4f} {auroc:>8} {ci:>8}")
+
+    total_cells = len({(r.tau, r.lead_time) for r in results})
+    lines.append("")
+    lines.append(f"  wins across all {total_cells} cells of the sweep:")
+    tally = win_counts(results)
+    if tally:
+        for name, count in sorted(tally.items(), key=lambda kv: -kv[1]):
+            lines.append(f"    {name:<24} {count:>3}")
+    else:
+        lines.append("    (no cell was measurable)")
+
+    lines.append("")
+    lines.append("  cost frontier at the reference cell:")
+    frontier = cost_frontier(ranked)
+    if not frontier:
+        lines.append("    (nothing measurable at this cell)")
+    for point in frontier:
+        verdict = "improves" if point.improved else "no gain over cheaper"
+        lines.append(
+            f"    cost <= {point.cost:<8.4f} {point.detector:<24} "
+            f"{point.auroc_ci_low:.4f}  ({verdict})"
+        )
+    return "\n".join(lines)
