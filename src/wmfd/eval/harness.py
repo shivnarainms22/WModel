@@ -25,7 +25,12 @@ from dataclasses import dataclass
 import numpy as np
 
 from wmfd.divergence.onset import find_onset
-from wmfd.eval.leadtime import auroc_ci_low, label_at_lead_time, stratified_leadtime_auroc
+from wmfd.eval.leadtime import (
+    auroc_ci_low,
+    label_at_lead_time,
+    stratified_leadtime_auprc,
+    stratified_leadtime_auroc,
+)
 from wmfd.protocols import Detector, Trace
 
 # Percentiles of the observed divergence distribution, used to derive the tau
@@ -68,6 +73,11 @@ class DetectorResult:
     lead_time: int
     auroc: float
     auroc_ci_low: float
+    #: Average precision over the same strata, with its own chance level. AUROC
+    #: flatters a detector when positives are rare, and at the high thresholds
+    #: the base rate here falls near 0.1%. Never read `auprc` without `baseline`.
+    auprc: float
+    auprc_baseline: float
     n_evaluable: int
     #: Positives the AUROC actually compared. Eligibility for the gate keys on
     #: this, never on `n_labelled_positive`, which counts unscoreable ones too.
@@ -126,6 +136,9 @@ def evaluate_detectors(
                 detail = stratified_leadtime_auroc(
                     scores_by_detector[detector.name], onsets, k=lead_time
                 )
+                precision = stratified_leadtime_auprc(
+                    scores_by_detector[detector.name], onsets, k=lead_time
+                )
                 results.append(
                     DetectorResult(
                         detector=detector.name,
@@ -138,6 +151,8 @@ def evaluate_detectors(
                             n_positive=detail.n_positive,
                             n_negative=detail.n_negative,
                         ),
+                        auprc=precision.auprc,
+                        auprc_baseline=precision.baseline,
                         n_evaluable=n_evaluable,
                         # Positives that actually entered a comparison, which is
                         # what the AUROC rests on. Positives sitting in a stratum
@@ -156,7 +171,7 @@ def format_results(results: Sequence[DetectorResult]) -> str:
     """Render the sweep as a fixed-width table, NaNs shown explicitly."""
     header = (
         f"{'detector':<24} {'cost':>7} {'tau':>7} {'k':>4} "
-        f"{'auroc':>8} {'ci_low':>8} {'pos/eval':>14} {'pairs':>10} "
+        f"{'auroc':>8} {'ci_low':>8} {'auprc':>8} {'base':>8} {'pos/eval':>14} {'pairs':>10} "
         f"{'dropped':>8} {'diverged':>9}"
     )
     if not results:
@@ -166,9 +181,11 @@ def format_results(results: Sequence[DetectorResult]) -> str:
     for row in results:
         auroc = "nan" if np.isnan(row.auroc) else f"{row.auroc:.4f}"
         ci_low = "nan" if np.isnan(row.auroc_ci_low) else f"{row.auroc_ci_low:.4f}"
+        auprc = "nan" if np.isnan(row.auprc) else f"{row.auprc:.4f}"
+        base = "nan" if np.isnan(row.auprc_baseline) else f"{row.auprc_baseline:.4f}"
         lines.append(
             f"{row.detector:<24} {row.relative_cost:>7.4f} {row.tau:>7.3f} "
-            f"{row.lead_time:>4d} {auroc:>8} {ci_low:>8} "
+            f"{row.lead_time:>4d} {auroc:>8} {ci_low:>8} {auprc:>8} {base:>8} "
             f"{f'{row.n_positive}/{row.n_evaluable}':>14} {row.n_pairs:>10d} "
             f"{row.n_dropped:>8d} {row.diverged_fraction:>9.2f}"
         )

@@ -144,11 +144,28 @@ def format_comparison(
     )
     lines.append("  rule: densest cell at this lead time; pair count cannot see any score")
     lines.append("")
-    lines.append(f"  {'detector':<24} {'cost':>8} {'auroc':>8} {'ci_low':>8}")
+    base = sample.auprc_baseline if sample else float("nan")
+    lines.append(
+        f"  {'detector':<24} {'cost':>8} {'auroc':>8} {'ci_low':>8} {'auprc':>8} {'lift':>6}"
+    )
     for row in ranked:
         auroc = "nan" if np.isnan(row.auroc) else f"{row.auroc:.4f}"
         ci = "nan" if np.isnan(row.auroc_ci_low) else f"{row.auroc_ci_low:.4f}"
-        lines.append(f"  {row.detector:<24} {row.relative_cost:>8.4f} {auroc:>8} {ci:>8}")
+        auprc = "nan" if np.isnan(row.auprc) else f"{row.auprc:.4f}"
+        # Lift over the base rate is what says whether the precision is usable;
+        # an AUROC near 0.9 can sit on an AUPRC barely above chance when
+        # positives are this rare.
+        lift = (
+            "nan"
+            if np.isnan(row.auprc) or np.isnan(row.auprc_baseline) or row.auprc_baseline <= 0
+            else f"{row.auprc / row.auprc_baseline:.1f}x"
+        )
+        lines.append(
+            f"  {row.detector:<24} {row.relative_cost:>8.4f} {auroc:>8} {ci:>8} "
+            f"{auprc:>8} {lift:>6}"
+        )
+    if not np.isnan(base):
+        lines.append(f"  (chance auprc at this cell = base rate {base:.4f})")
 
     total_cells = len({(r.tau, r.lead_time) for r in results})
     lines.append("")

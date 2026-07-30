@@ -21,6 +21,8 @@ def _cell(
         lead_time=k,
         auroc=auroc,
         auroc_ci_low=ci_low,
+        auprc=0.4,
+        auprc_baseline=0.02,
         n_evaluable=20000,
         n_positive=n_positive,
         n_labelled_positive=n_positive,

@@ -26,7 +26,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
-from sklearn.metrics import roc_auc_score
+from sklearn.metrics import average_precision_score, roc_auc_score
 
 
 def label_at_lead_time(*, onset: int | None, n_steps: int, k: int) -> np.ndarray:
@@ -67,19 +67,14 @@ class StratifiedAUROC:
     n_strata: int
 
 
-def stratified_leadtime_auroc(
+def _comparable_strata(
     scores: Sequence[np.ndarray], onsets: Sequence[int | None], *, k: int
-) -> StratifiedAUROC:
-    """Time-stratified AUROC at lead time `k`, pooled across rollouts.
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Timesteps holding both a positive and a negative, as (labels, scores).
 
-    Within each timestep the positives are ranked against the negatives present
-    at that same timestep; the per-stratum statistics are then combined weighted
-    by how many comparisons each contributed. Ties count half, so a score that
-    is constant within a stratum contributes exactly chance.
-
-    Returns NaN when no timestep holds both a positive and a negative — the
-    metric is genuinely undefined and must be reported as such rather than
-    defaulted to chance.
+    Shared by every stratified metric so they all describe the same evaluated
+    population -- an AUROC and an AUPRC computed over different strata would not
+    be comparable to each other.
     """
     if len(scores) != len(onsets):
         raise ValueError(f"length mismatch: {len(scores)} scores vs {len(onsets)} onsets")
@@ -97,32 +92,51 @@ def stratified_leadtime_auroc(
         pooled_labels.append(y)
 
     if not pooled_labels:
-        return StratifiedAUROC(float("nan"), 0, 0, 0, 0)
+        return []
 
     all_t = np.concatenate(steps)
     all_s = np.concatenate(pooled_scores)
     all_y = np.concatenate(pooled_labels)
 
+    strata: list[tuple[np.ndarray, np.ndarray]] = []
+    for t in np.unique(all_t):
+        in_stratum = all_t == t
+        y_t = all_y[in_stratum]
+        n_pos = int(y_t.sum())
+        if n_pos == 0 or n_pos == y_t.size:
+            continue  # nothing to compare against at this timestep
+        strata.append((y_t, all_s[in_stratum]))
+    return strata
+
+
+def stratified_leadtime_auroc(
+    scores: Sequence[np.ndarray], onsets: Sequence[int | None], *, k: int
+) -> StratifiedAUROC:
+    """Time-stratified AUROC at lead time `k`, pooled across rollouts.
+
+    Within each timestep the positives are ranked against the negatives present
+    at that same timestep; the per-stratum statistics are then combined weighted
+    by how many comparisons each contributed. Ties count half, so a score that
+    is constant within a stratum contributes exactly chance.
+
+    Returns NaN when no timestep holds both a positive and a negative — the
+    metric is genuinely undefined and must be reported as such rather than
+    defaulted to chance.
+    """
     weighted_sum = 0.0
     total_pairs = 0
     n_positive = 0
     n_negative = 0
     n_strata = 0
 
-    for t in np.unique(all_t):
-        in_stratum = all_t == t
-        y_t = all_y[in_stratum]
+    for y_t, s_t in _comparable_strata(scores, onsets, k=k):
         n_pos = int(y_t.sum())
         n_neg = int(y_t.size - n_pos)
-        if n_pos == 0 or n_neg == 0:
-            continue  # nothing to compare against at this timestep
 
         # roc_auc_score is the Mann-Whitney statistic normalised by the pair
         # count, and it already credits ties at one half.
-        auroc_t = float(roc_auc_score(y_t, all_s[in_stratum]))
         pairs = n_pos * n_neg
-
-        weighted_sum += auroc_t * pairs
+        weighted_sum += float(roc_auc_score(y_t, s_t)) * pairs
         total_pairs += pairs
         n_positive += n_pos
         n_negative += n_neg
@@ -136,6 +150,59 @@ def stratified_leadtime_auroc(
         n_pairs=total_pairs,
         n_positive=n_positive,
         n_negative=n_negative,
+        n_strata=n_strata,
+    )
+
+
+@dataclass(frozen=True)
+class StratifiedAUPRC:
+    """Average precision, with the chance level it must be read against.
+
+    AUROC is optimistic when positives are rare, and here they are very rare:
+    the high-threshold cells of the first corrected sweep held 12-75 positives
+    against roughly 49,000 negatives, a base rate near 0.1%. An AUROC of 0.86 at
+    that base rate can still mean useless precision, so average precision is
+    reported too -- and never without `baseline`, since chance for this metric
+    is the positive rate rather than a fixed 0.5.
+    """
+
+    auprc: float
+    baseline: float
+    n_positive: int
+    n_strata: int
+
+
+def stratified_leadtime_auprc(
+    scores: Sequence[np.ndarray], onsets: Sequence[int | None], *, k: int
+) -> StratifiedAUPRC:
+    """Time-stratified average precision at lead time `k`.
+
+    Stratified for the same reason as the AUROC, over the same strata. Each
+    timestep's average precision is weighted by the positives it contributed, so
+    the result is the mean precision performance seen by a random positive.
+    Because each stratum carries its own base rate, the pooled baseline is
+    weighted identically and returned alongside -- the number to compare against
+    is that baseline, not zero and not one half.
+    """
+    weighted_ap = 0.0
+    weighted_base = 0.0
+    n_positive = 0
+    n_strata = 0
+
+    for y_t, s_t in _comparable_strata(scores, onsets, k=k):
+        n_pos = int(y_t.sum())
+        weighted_ap += float(average_precision_score(y_t, s_t)) * n_pos
+        weighted_base += (n_pos / y_t.size) * n_pos
+        n_positive += n_pos
+        n_strata += 1
+
+    if n_positive == 0:
+        return StratifiedAUPRC(float("nan"), float("nan"), 0, 0)
+
+    return StratifiedAUPRC(
+        auprc=weighted_ap / n_positive,
+        baseline=weighted_base / n_positive,
+        n_positive=n_positive,
         n_strata=n_strata,
     )
 

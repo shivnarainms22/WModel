@@ -4,6 +4,7 @@ import pytest
 from wmfd.eval.leadtime import (
     label_at_lead_time,
     leadtime_auroc,
+    stratified_leadtime_auprc,
     stratified_leadtime_auroc,
 )
 
@@ -175,3 +176,46 @@ def test_confidence_bound_is_nan_without_both_classes():
 
     assert np.isnan(auroc_ci_low(0.8, n_positive=0, n_negative=10))
     assert np.isnan(auroc_ci_low(float("nan"), n_positive=10, n_negative=10))
+
+
+def test_pure_time_detector_scores_exactly_the_base_rate():
+    """The AUPRC null. Chance for average precision is the positive rate.
+
+    Under stratification a clock-only detector ties within every stratum, and a
+    tied score yields precision equal to that stratum's base rate at recall 1 --
+    so the pooled figure lands exactly on the pooled baseline.
+    """
+    scores = _staggered(ONSETS, lambda t, _: float(t), horizon=HORIZON)
+    detail = stratified_leadtime_auprc(scores, ONSETS, k=1)
+    assert detail.auprc == pytest.approx(detail.baseline)
+
+
+def test_auprc_baseline_exposes_how_rare_the_positives_are():
+    """0.86 AUROC at a 0.1% base rate can still be operationally useless.
+
+    Reporting AUPRC without its baseline hides exactly that, so the two travel
+    together.
+    """
+    detail = stratified_leadtime_auprc(_staggered(ONSETS, _spike, horizon=HORIZON), ONSETS, k=1)
+    assert 0.0 < detail.baseline < 1.0
+    assert detail.auprc > detail.baseline
+
+
+def test_auprc_perfect_detector_scores_one():
+    detail = stratified_leadtime_auprc(_staggered(ONSETS, _spike, horizon=HORIZON), ONSETS, k=1)
+    assert detail.auprc == pytest.approx(1.0)
+
+
+def test_auprc_is_nan_when_no_stratum_is_comparable():
+    detail = stratified_leadtime_auprc([np.array([0.1, 0.2])], [2], k=1)
+    assert np.isnan(detail.auprc)
+    assert np.isnan(detail.baseline)
+
+
+def test_auprc_uses_the_same_strata_as_the_auroc():
+    """Both metrics must describe the same evaluated population."""
+    scores = _staggered(ONSETS, _spike, horizon=HORIZON)
+    assert (
+        stratified_leadtime_auprc(scores, ONSETS, k=1).n_positive
+        == stratified_leadtime_auroc(scores, ONSETS, k=1).n_positive
+    )
