@@ -17,6 +17,7 @@
 #   STEPS          training steps per member(default 5000)
 #   EVAL_ROLLOUTS  paired rollouts          (default 1000)
 #   FREE_NATS      KL floor                 (default 1.0)
+#   SEED           replication seed         (default 0)
 
 #SBATCH --partition=gpu
 #SBATCH --time=7:50:00
@@ -43,7 +44,11 @@ IDX="${SLURM_ARRAY_TASK_ID:-0}"
 DOMAIN="${DOMAINS[$IDX]}"
 TASK="${TASKS[$IDX]}"
 
-RUN_NAME="gate_${DOMAIN}_${TASK}"
+# Seed is part of a run's identity. Without it a replication lands on the
+# previous one's directory and the config done-check refuses the job rather than
+# running it -- replications have to coexist, not compete for one path.
+SEED="${SEED:-0}"
+RUN_NAME="gate_${DOMAIN}_${TASK}_s${SEED}"
 RUN_DIR="${SCRATCH}/WModel/runs/${RUN_NAME}"
 mkdir -p "${RUN_DIR}" "${LOG_DIR}"
 
@@ -55,6 +60,7 @@ echo "  steps     : ${STEPS:-5000}"
 # the 2026-07-28 cartpole reruns there was no way to confirm from the log which
 # floor had actually been used -- it had to be inferred from the total loss.
 echo "  free_nats : ${FREE_NATS:-1.0}"
+echo "  seed      : ${SEED}"
 echo "  rollouts  : ${EVAL_ROLLOUTS:-1000}"
 echo "  run_dir   : ${RUN_DIR}"
 echo
@@ -125,6 +131,7 @@ export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 if [[ -f "${RUN_DIR}/results.json" ]]; then
     VERDICT=$(MEMBERS="${MEMBERS:-5}" STEPS="${STEPS:-5000}" \
               FREE_NATS="${FREE_NATS:-1.0}" EVAL_ROLLOUTS="${EVAL_ROLLOUTS:-1000}" \
+              SEED="${SEED}" \
               python - "${RUN_DIR}/results.json" <<'PYEOF'
 import json
 import os
@@ -135,6 +142,7 @@ want = {
     "steps": int(os.environ["STEPS"]),
     "free_nats": float(os.environ["FREE_NATS"]),
     "eval_rollouts": int(os.environ["EVAL_ROLLOUTS"]),
+    "seed": int(os.environ["SEED"]),
 }
 try:
     with open(sys.argv[1], encoding="utf-8") as handle:
@@ -189,6 +197,7 @@ python -u scripts/run_validation_gate.py \
     --steps "${STEPS:-5000}" \
     --eval-rollouts "${EVAL_ROLLOUTS:-1000}" \
     --free-nats "${FREE_NATS:-1.0}" \
+    --seed "${SEED}" \
     --out "${RUN_DIR}" &
 TRAIN_PID=$!
 

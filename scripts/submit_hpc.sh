@@ -8,6 +8,7 @@
 #   bash scripts/submit_hpc.sh 0                  # cartpole/swingup only (START HERE)
 #   bash scripts/submit_hpc.sh 0-3                # all four tasks
 #   bash scripts/submit_hpc.sh 0 FREE_NATS=0.1    # override the KL floor
+#   bash scripts/submit_hpc.sh 0-3 SEED=1         # a replication of all four
 #   bash scripts/submit_hpc.sh 0 STEPS=500 EVAL_ROLLOUTS=50 MEMBERS=2   # quick probe
 #
 # Array indices map to DMC tasks:
@@ -15,6 +16,13 @@
 #
 # The quota is four QUEUED jobs, not four simultaneous cards. Elements run as
 # GPUs free up — possibly hours apart — and each is a complete result on its own.
+#
+# SEED is the replication axis, and it varies the training data as well as every
+# member's initialisation. Submit replications as SEPARATE four-element arrays
+# (SEED=1, then SEED=2) rather than one eight-element array: array elements each
+# count against the four-queued-job quota, so a wider array risks rejection.
+# Runs land in seed-keyed directories, so replications coexist instead of one
+# refusing to overwrite another.
 #
 # ALWAYS cd into this repo before running. A sibling project (TinyLM, DiffMamba)
 # with the same script names means submitting from the wrong directory runs the

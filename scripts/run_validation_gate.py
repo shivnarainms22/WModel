@@ -109,6 +109,12 @@ def main() -> int:
     parser.add_argument("--domain", default="cartpole")
     parser.add_argument("--task", default="swingup")
     parser.add_argument("--members", type=int, default=5)
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=0,
+        help="replication seed; varies training data and every member's init",
+    )
     parser.add_argument("--train-trajectories", type=int, default=2000)
     parser.add_argument("--train-horizon", type=int, default=500)
     parser.add_argument("--steps", type=int, default=5000)
@@ -148,12 +154,16 @@ def main() -> int:
     probe = env_factory()
     print(f"env={args.env} state_dim={probe.state_dim} action_dim={probe.action_dim}")
 
-    print(f"collecting {args.train_trajectories} trajectories...")
+    # A replication varies the training data as well as the initialisation --
+    # both are sources of run-to-run variance, and reporting robustness against
+    # only one of them would overstate it. Evaluation seeds are deliberately NOT
+    # varied (see below), so replications stay paired on identical scenarios.
+    print(f"collecting {args.train_trajectories} trajectories (seed {args.seed})...")
     buffer = collect_trajectories(
         env_factory,
         n_trajectories=args.train_trajectories,
         horizon=args.train_horizon,
-        seed=0,
+        seed=args.seed,
     )
 
     config = RSSMConfig(
@@ -167,8 +177,11 @@ def main() -> int:
 
     members = []
     for member in range(args.members):
-        print(f"training member {member + 1}/{args.members}...")
-        torch.manual_seed(member)
+        # Distinct across every (replication, member) pair, so no two members
+        # anywhere in the sweep share an initialisation or a batch order.
+        member_seed = args.seed * args.members + member
+        print(f"training member {member + 1}/{args.members} (seed {member_seed})...")
+        torch.manual_seed(member_seed)
         model = RSSM(config).to(args.device)
         history = train(
             model,
@@ -178,7 +191,7 @@ def main() -> int:
                 batch_size=args.batch_size,
                 seq_len=args.seq_len,
                 learning_rate=args.learning_rate,
-                seed=member,
+                seed=member_seed,
                 checkpoint_every=max(1, args.steps // 10),
             ),
             checkpoint_dir=args.out / f"member_{member}",
@@ -186,10 +199,14 @@ def main() -> int:
         print("  " + history.summarise(free_nats=args.free_nats))
         members.append(TorchWorldModel(model, device=args.device))
 
+    # Evaluation seeds are fixed at range(eval_rollouts) across replications on
+    # purpose: every seed then faces the identical set of scenarios, so a
+    # difference between replications is a difference in the models rather than
+    # in what they were asked about.
     print(f"generating {args.eval_rollouts} paired rollouts...")
     traces = [
-        paired_rollout(env_factory(), members[0], horizon=args.eval_horizon, seed=seed)
-        for seed in range(args.eval_rollouts)
+        paired_rollout(env_factory(), members[0], horizon=args.eval_horizon, seed=rollout)
+        for rollout in range(args.eval_rollouts)
     ]
 
     # Ensemble disagreement rolls every member on the same action sequence, so
@@ -198,8 +215,8 @@ def main() -> int:
     print("computing ensemble disagreement...")
     ensemble = EnsembleDisagreementDetector(members, env_factory=env_factory)
     ensemble_scores = [
-        ensemble.score_from_seed(seed=seed, horizon=args.eval_horizon)
-        for seed in range(args.eval_rollouts)
+        ensemble.score_from_seed(seed=rollout, horizon=args.eval_horizon)
+        for rollout in range(args.eval_rollouts)
     ]
 
     # The cost-matched control: one model rolled `members` times under differing
@@ -211,8 +228,8 @@ def main() -> int:
         members[0], n_samples=args.members, env_factory=env_factory
     )
     sampled_scores = [
-        sampled.score_from_seed(seed=seed, horizon=args.eval_horizon)
-        for seed in range(args.eval_rollouts)
+        sampled.score_from_seed(seed=rollout, horizon=args.eval_horizon)
+        for rollout in range(args.eval_rollouts)
     ]
 
     # Every member now draws the same seeded noise, so the ensemble spread is
@@ -250,6 +267,7 @@ def main() -> int:
     # inferring it from the loss afterwards.
     provenance = {
         "env": args.env,
+        "seed": args.seed,
         # Only meaningful for dmc; recording the unused argparse defaults would
         # label a pendulum run "cartpole/swingup".
         **({"domain": args.domain, "task": args.task} if args.env == "dmc" else {}),
