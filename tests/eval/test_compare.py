@@ -1,8 +1,13 @@
+import dataclasses
+import json
+
 import numpy as np
 import pytest
 
 from wmfd.eval.compare import (
     cost_frontier,
+    find_results_file,
+    load_run,
     rank_at_cell,
     reference_cell,
     win_counts,
@@ -187,3 +192,80 @@ def test_cost_frontier_is_empty_when_nothing_is_defined():
         reference_cell(_sweep({(2.0, 5): {"latent_drift": nan}}), lead_time=5),
     )
     assert cost_frontier(ranked) == []
+
+
+def _payload(rows, **provenance):
+    return {
+        "provenance": {"domain": "cartpole", "task": "swingup", **provenance},
+        "results": [dataclasses.asdict(r) for r in rows],
+    }
+
+
+def test_load_run_reads_a_current_file(tmp_path):
+    rows = _sweep({(2.0, 5): {"latent_drift": 0.9}})
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps(_payload(rows)), encoding="utf-8")
+
+    run = load_run(path)
+    assert run.backfilled == ()
+    assert run.results[0].auprc == pytest.approx(0.4)
+
+
+def test_load_run_tolerates_a_file_written_before_auprc_existed(tmp_path):
+    """Adding a required field must not orphan every run already on disk.
+
+    This is exactly how the first AUPRC-aware comparison failed against the
+    four runs it was written to analyse.
+    """
+    payload = _payload(_sweep({(2.0, 5): {"latent_drift": 0.9}}))
+    for row in payload["results"]:
+        del row["auprc"]
+        del row["auprc_baseline"]
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    run = load_run(path)
+    assert run.backfilled == ("auprc", "auprc_baseline")
+    assert np.isnan(run.results[0].auprc)
+    assert run.results[0].auroc_ci_low == pytest.approx(0.9)
+
+
+def test_load_run_rejects_a_file_missing_something_unfillable(tmp_path):
+    payload = _payload(_sweep({(2.0, 5): {"latent_drift": 0.9}}))
+    for row in payload["results"]:
+        del row["n_pairs"]
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="n_pairs"):
+        load_run(path)
+
+
+def test_load_run_rejects_a_bare_list_from_before_provenance(tmp_path):
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps([{"detector": "x"}]), encoding="utf-8")
+    with pytest.raises(ValueError, match="predates provenance"):
+        load_run(path)
+
+
+def test_find_results_file_prefers_a_rescore_over_the_original(tmp_path):
+    """A rescore is by definition at least as current as the run it came from."""
+    (tmp_path / "results.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "rescored.json").write_text("{}", encoding="utf-8")
+    assert find_results_file(tmp_path).name == "rescored.json"
+
+
+def test_find_results_file_falls_back_to_the_original(tmp_path):
+    (tmp_path / "results.json").write_text("{}", encoding="utf-8")
+    assert find_results_file(tmp_path).name == "results.json"
+
+
+def test_find_results_file_ignores_a_directory_without_results(tmp_path):
+    assert find_results_file(tmp_path) is None
+
+
+def test_find_results_file_ignores_a_non_json_file(tmp_path):
+    """Globbing a results dir also catches the job logs copied beside it."""
+    log = tmp_path / "gate_8824211_0.log"
+    log.write_text("not json", encoding="utf-8")
+    assert find_results_file(log) is None

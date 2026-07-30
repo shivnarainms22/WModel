@@ -13,23 +13,10 @@ fixed operating point chosen without reference to any detector's score.
 """
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
-from wmfd.eval.compare import format_comparison
-from wmfd.eval.harness import DetectorResult
-
-
-def load_results(path: Path) -> tuple[list[DetectorResult], dict]:
-    """Read a run's sweep rows and provenance."""
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(payload, dict) or "results" not in payload:
-        raise ValueError(
-            f"{path} predates provenance (a bare list of rows). Its config is "
-            "unknown, so it cannot be compared against a current run."
-        )
-    return [DetectorResult(**row) for row in payload["results"]], payload["provenance"]
+from wmfd.eval.compare import find_results_file, format_comparison, load_run
 
 
 def main() -> int:
@@ -44,30 +31,40 @@ def main() -> int:
     args = parser.parse_args()
 
     blocks: list[str] = []
+    stale: list[str] = []
     for run_dir in args.run_dirs:
-        path = run_dir / "results.json" if run_dir.is_dir() else run_dir
-        if not path.exists():
-            print(f"skipping {run_dir}: no results.json", file=sys.stderr)
+        path = find_results_file(run_dir)
+        if path is None:
+            # Globbing a results directory also catches the job logs beside it.
+            if run_dir.is_dir():
+                print(f"skipping {run_dir}: no results.json", file=sys.stderr)
             continue
         try:
-            results, provenance = load_results(path)
+            run = load_run(path)
         except ValueError as exc:
             print(f"skipping {run_dir}: {exc}", file=sys.stderr)
             continue
 
-        task = provenance.get("task") or provenance.get("env", "?")
-        domain = provenance.get("domain")
-        label = f"{domain}/{task}" if domain else str(task)
-        label += (
-            f"  [members={provenance.get('members')} "
-            f"steps={provenance.get('steps')} "
-            f"free_nats={provenance.get('free_nats')}]"
-        )
-        blocks.append(format_comparison(results, lead_time=args.lead_time, title=label))
+        if run.backfilled:
+            stale.append(f"{run.path.parent.name}: {', '.join(run.backfilled)}")
+        blocks.append(format_comparison(run.results, lead_time=args.lead_time, title=run.label()))
 
     if not blocks:
         print("nothing to compare", file=sys.stderr)
         return 2
+
+    if stale:
+        print(
+            "WARNING: these runs predate metrics shown below, which read as nan:",
+            file=sys.stderr,
+        )
+        for line in stale:
+            print(f"  {line}", file=sys.stderr)
+        print(
+            "Fill them in without a GPU:  "
+            'for d in <run_dirs>; do python scripts/rescore.py "$d"; done\n',
+            file=sys.stderr,
+        )
 
     print("\n\n".join(blocks))
     return 0

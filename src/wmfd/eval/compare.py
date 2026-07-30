@@ -18,12 +18,25 @@ Three views replace it, all paired:
     "which detector is best" but "does paying more buy anything".
 """
 
+import json
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 
 from wmfd.eval.harness import DetectorResult
+
+#: Fields added after runs had already been written. A stored row missing one
+#: is not corrupt, it is older than the metric -- so it loads as NaN with a
+#: pointer at the rescore that can fill it in for real. Anything else missing is
+#: a genuine mismatch and raises.
+_BACKFILLABLE = {"auprc": float("nan"), "auprc_baseline": float("nan")}
+
+#: Preferred first: a rescore is by definition at least as current as the run
+#: that produced it.
+_RESULT_FILENAMES = ("rescored.json", "results.json")
 
 
 @dataclass(frozen=True)
@@ -32,6 +45,74 @@ class Cell:
 
     tau: float
     lead_time: int
+
+
+@dataclass(frozen=True)
+class LoadedRun:
+    """A finished run's sweep rows, its provenance, and where they came from."""
+
+    results: list[DetectorResult]
+    provenance: dict[str, Any]
+    path: Path
+    #: Metrics the stored file predates. Present means the numbers are NaN and a
+    #: rescore against traces.npz would fill them in without touching a GPU.
+    backfilled: tuple[str, ...]
+
+    def label(self) -> str:
+        task = self.provenance.get("task") or self.provenance.get("env", "?")
+        domain = self.provenance.get("domain")
+        name = f"{domain}/{task}" if domain else str(task)
+        return (
+            f"{name}  [members={self.provenance.get('members')} "
+            f"steps={self.provenance.get('steps')} "
+            f"free_nats={self.provenance.get('free_nats')}]"
+        )
+
+
+def find_results_file(run_dir: Path) -> Path | None:
+    """The most current sweep file in `run_dir`, or None."""
+    if run_dir.is_file():
+        return run_dir if run_dir.suffix == ".json" else None
+    for name in _RESULT_FILENAMES:
+        candidate = run_dir / name
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def load_run(path: Path) -> LoadedRun:
+    """Read a run's sweep rows, tolerating files written before newer metrics.
+
+    Adding a required field to `DetectorResult` would otherwise make every
+    previously written `results.json` unloadable, which is how the first
+    AUPRC-aware comparison failed against the runs it was meant to analyse.
+    """
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict) or "results" not in payload:
+        raise ValueError(
+            f"{path} predates provenance (a bare list of rows). Its config is "
+            "unknown, so it cannot be compared against a current run."
+        )
+
+    known = {f.name for f in fields(DetectorResult)}
+    backfilled: set[str] = set()
+    rows: list[DetectorResult] = []
+    for row in payload["results"]:
+        missing = known - row.keys()
+        unfillable = missing - _BACKFILLABLE.keys()
+        if unfillable:
+            raise ValueError(f"{path} is missing required fields {sorted(unfillable)}")
+        backfilled |= missing
+        kwargs: dict[str, Any] = {k: v for k, v in row.items() if k in known}
+        kwargs.update({k: _BACKFILLABLE[k] for k in missing})
+        rows.append(DetectorResult(**kwargs))
+
+    return LoadedRun(
+        results=rows,
+        provenance=payload["provenance"],
+        path=path,
+        backfilled=tuple(sorted(backfilled)),
+    )
 
 
 @dataclass(frozen=True)
