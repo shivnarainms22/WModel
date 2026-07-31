@@ -39,6 +39,9 @@ _SINGLE_MODEL_DETECTORS = frozenset(
         "motion_energy",
         "step_index",
         "sampled_disagreement",
+        # Sophisticated but single-model: it calibrates against stored latents
+        # rather than training more members, so it carries no training premium.
+        "conformal_latent",
     }
 )
 
@@ -190,6 +193,7 @@ def declared_inference_cost(detector: str, *, members: int) -> float:
     neither is a class constant, so it comes from `members` here. Hardcoding 5.0
     would silently misprice any run with a different ensemble size.
     """
+    from wmfd.detectors.conformal import ConformalLatentDetector
     from wmfd.detectors.trivial import (
         LatentDriftDetector,
         MotionEnergyDetector,
@@ -200,15 +204,16 @@ def declared_inference_cost(detector: str, *, members: int) -> float:
     if detector in ("ensemble_disagreement", "sampled_disagreement"):
         return float(members)
 
-    trivial = {
+    declared = {
         cls.name: float(cls.relative_cost)
         for cls in (
             StepIndexDetector,
             MotionEnergyDetector,
             LatentDriftDetector,
             ReconstructionErrorDetector,
+            ConformalLatentDetector,
         )
     }
-    if detector not in trivial:
+    if detector not in declared:
         raise KeyError(f"unknown detector {detector!r}: no declared inference cost")
-    return trivial[detector]
+    return declared[detector]

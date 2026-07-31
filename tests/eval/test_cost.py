@@ -224,6 +224,18 @@ def test_disagreement_cost_tracks_the_actual_member_count():
     assert three.infer_passes == 150_000.0  # three rollouts each, not five
 
 
+def test_conformal_detector_carries_no_training_premium():
+    """Sophisticated, but single-model: its price is calibration data, not compute.
+
+    This is what makes it a fair test of the Phase 1 claim -- unlike the
+    ensemble, it does not have to overcome a 193x cost handicap to win.
+    """
+    cost = attributable_cost("conformal_latent", provenance=PRODUCTION)
+    assert cost.train_passes == 0.0
+    assert cost.total_passes == 500.0
+    assert rollouts_to_amortize_training("conformal_latent", provenance=PRODUCTION) == 0.0
+
+
 def test_trivial_costs_are_read_from_the_classes_not_copied():
     """Guards against the cost table drifting away from the detectors."""
     from wmfd.detectors.trivial import LatentDriftDetector, ReconstructionErrorDetector
