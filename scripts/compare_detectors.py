@@ -16,7 +16,12 @@ import argparse
 import sys
 from pathlib import Path
 
-from wmfd.eval.compare import find_results_file, format_comparison, load_run
+from wmfd.eval.compare import (
+    find_results_file,
+    format_comparison,
+    format_seed_aggregate,
+    load_run,
+)
 
 
 def main() -> int:
@@ -32,6 +37,7 @@ def main() -> int:
 
     blocks: list[str] = []
     stale: list[str] = []
+    loaded: list = []
     for run_dir in args.run_dirs:
         path = find_results_file(run_dir)
         if path is None:
@@ -47,6 +53,7 @@ def main() -> int:
 
         if run.backfilled:
             stale.append(f"{run.path.parent.name}: {', '.join(run.backfilled)}")
+        loaded.append(run)
         blocks.append(format_comparison(run.results, lead_time=args.lead_time, title=run.label()))
 
     if not blocks:
@@ -67,6 +74,14 @@ def main() -> int:
         )
 
     print("\n\n".join(blocks))
+
+    # The replication table means nothing with one seed per task -- it would
+    # just restate the block above it.
+    tasks = {(r.provenance.get("domain"), r.provenance.get("task")) for r in loaded}
+    if len(tasks) < len(loaded):
+        print("\n\n" + "=" * 72)
+        print("REPLICATION ACROSS SEEDS (the claim: same winner every time)\n")
+        print(format_seed_aggregate(loaded, lead_time=args.lead_time))
     return 0
 
 

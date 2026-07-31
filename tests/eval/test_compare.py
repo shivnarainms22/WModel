@@ -1,10 +1,12 @@
 import dataclasses
 import json
+import pathlib
 
 import numpy as np
 import pytest
 
 from wmfd.eval.compare import (
+    aggregate_by_task,
     cost_frontier,
     find_results_file,
     load_run,
@@ -269,3 +271,64 @@ def test_find_results_file_ignores_a_non_json_file(tmp_path):
     log = tmp_path / "gate_8824211_0.log"
     log.write_text("not json", encoding="utf-8")
     assert find_results_file(log) is None
+
+
+def _run(seed, scores_by_cell, pairs_by_cell=None, task="swingup"):
+    from wmfd.eval.compare import LoadedRun
+
+    return LoadedRun(
+        results=_sweep(scores_by_cell, pairs_by_cell),
+        provenance={"domain": "cartpole", "task": task, "seed": seed},
+        path=pathlib.Path(f"gate_cartpole_{task}_s{seed}/results.json"),
+        backfilled=(),
+    )
+
+
+def test_aggregate_groups_replications_of_the_same_task():
+    runs = [
+        _run(0, {(2.0, 5): {"reconstruction_error": 0.77, "ensemble_disagreement": 0.52}}),
+        _run(1, {(2.0, 5): {"reconstruction_error": 0.78, "ensemble_disagreement": 0.53}}),
+    ]
+    summary = aggregate_by_task(runs)
+    assert list(summary) == ["cartpole/swingup"]
+    by_name = {d.detector: d for d in summary["cartpole/swingup"]}
+    assert by_name["reconstruction_error"].n_seeds == 2
+    assert by_name["reconstruction_error"].mean_ci_low == pytest.approx(0.775)
+    assert by_name["reconstruction_error"].min_ci_low == pytest.approx(0.77)
+    assert by_name["reconstruction_error"].max_ci_low == pytest.approx(0.78)
+
+
+def test_aggregate_counts_how_many_seeds_each_detector_wins():
+    """The claim is 'the same detector wins every replication', so count it."""
+    runs = [
+        _run(0, {(2.0, 5): {"reconstruction_error": 0.77, "latent_drift": 0.60}}),
+        _run(1, {(2.0, 5): {"reconstruction_error": 0.78, "latent_drift": 0.59}}),
+        _run(2, {(2.0, 5): {"reconstruction_error": 0.55, "latent_drift": 0.61}}),
+    ]
+    by_name = {d.detector: d for d in aggregate_by_task(runs)["cartpole/swingup"]}
+    assert by_name["reconstruction_error"].wins == 2
+    assert by_name["latent_drift"].wins == 1
+
+
+def test_aggregate_keeps_tasks_apart():
+    runs = [
+        _run(0, {(2.0, 5): {"latent_drift": 0.6}}, task="swingup"),
+        _run(0, {(2.0, 5): {"latent_drift": 0.9}}, task="balance"),
+    ]
+    assert set(aggregate_by_task(runs)) == {"cartpole/swingup", "cartpole/balance"}
+
+
+def test_aggregate_orders_by_mean_so_the_winner_reads_first():
+    runs = [
+        _run(0, {(2.0, 5): {"ensemble_disagreement": 0.52, "reconstruction_error": 0.77}}),
+    ]
+    ordered = [d.detector for d in aggregate_by_task(runs)["cartpole/swingup"]]
+    assert ordered[0] == "reconstruction_error"
+
+
+def test_top_cost_tier_verdict_is_reported_per_seed():
+    """'Does 5x buy anything' must be answered once per replication, not pooled."""
+    cheap_wins = {(2.0, 5): {"latent_drift": 0.90, "ensemble_disagreement": 0.80}}
+    dear_wins = {(2.0, 5): {"latent_drift": 0.55, "ensemble_disagreement": 0.68}}
+    runs = [_run(0, cheap_wins), _run(1, cheap_wins), _run(2, dear_wins)]
+    assert aggregate_by_task(runs)["cartpole/swingup"][0].top_tier_earns_its_cost == 1

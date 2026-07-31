@@ -206,6 +206,106 @@ def cost_frontier(ranked: Sequence[DetectorResult]) -> list[FrontierPoint]:
     return frontier
 
 
+@dataclass(frozen=True)
+class DetectorSummary:
+    """One detector's behaviour across every replication of a task.
+
+    `wins` is the claim: "reconstruction error beats a 5x ensemble" means the
+    same detector tops the reference cell in every seed, not that it topped the
+    one seed that got run. `top_tier_earns_its_cost` answers the practitioner's
+    question per replication -- pooling it would hide a split verdict.
+    """
+
+    detector: str
+    relative_cost: float
+    mean_ci_low: float
+    min_ci_low: float
+    max_ci_low: float
+    wins: int
+    n_seeds: int
+    top_tier_earns_its_cost: int
+
+
+def _task_key(provenance: dict[str, Any]) -> str:
+    task = provenance.get("task") or provenance.get("env", "?")
+    domain = provenance.get("domain")
+    return f"{domain}/{task}" if domain else str(task)
+
+
+def aggregate_by_task(
+    runs: Sequence["LoadedRun"], *, lead_time: int = 5
+) -> dict[str, list[DetectorSummary]]:
+    """Summarise replications of each task at their own reference cells.
+
+    Each replication collects its own data, so its taus -- and therefore its
+    densest cell -- differ slightly. That is correct: what replicates is the
+    *ranking* at a comparably-chosen operating point, not agreement to the
+    fourth decimal at one hardcoded threshold.
+    """
+    grouped: dict[str, list[LoadedRun]] = {}
+    for run in runs:
+        grouped.setdefault(_task_key(run.provenance), []).append(run)
+
+    summaries: dict[str, list[DetectorSummary]] = {}
+    for task, task_runs in grouped.items():
+        scores: dict[str, list[float]] = {}
+        costs: dict[str, float] = {}
+        wins: dict[str, int] = {}
+        earned = 0
+
+        for run in task_runs:
+            ranked = rank_at_cell(run.results, reference_cell(run.results, lead_time=lead_time))
+            scored = [r for r in ranked if _defined(r)]
+            if not scored:
+                continue
+            for row in scored:
+                scores.setdefault(row.detector, []).append(row.auroc_ci_low)
+                costs[row.detector] = row.relative_cost
+            wins[scored[0].detector] = wins.get(scored[0].detector, 0) + 1
+            frontier = cost_frontier(scored)
+            earned += bool(frontier and frontier[-1].improved)
+
+        summaries[task] = sorted(
+            (
+                DetectorSummary(
+                    detector=name,
+                    relative_cost=costs[name],
+                    mean_ci_low=float(np.mean(values)),
+                    min_ci_low=float(np.min(values)),
+                    max_ci_low=float(np.max(values)),
+                    wins=wins.get(name, 0),
+                    n_seeds=len(values),
+                    top_tier_earns_its_cost=earned,
+                )
+                for name, values in scores.items()
+            ),
+            key=lambda d: d.mean_ci_low,
+            reverse=True,
+        )
+    return summaries
+
+
+def format_seed_aggregate(runs: Sequence["LoadedRun"], *, lead_time: int = 5) -> str:
+    """The replication table: does the ranking survive independent reruns?"""
+    lines: list[str] = []
+    for task, summaries in aggregate_by_task(runs, lead_time=lead_time).items():
+        if not summaries:
+            continue
+        n_seeds = max(d.n_seeds for d in summaries)
+        lines.append(f"== {task}  ({n_seeds} replications)")
+        lines.append(f"  {'detector':<24} {'cost':>8} {'mean':>8} {'range':>17} {'wins':>7}")
+        for d in summaries:
+            span = f"{d.min_ci_low:.4f}-{d.max_ci_low:.4f}"
+            lines.append(
+                f"  {d.detector:<24} {d.relative_cost:>8.4f} {d.mean_ci_low:>8.4f} "
+                f"{span:>17} {f'{d.wins}/{d.n_seeds}':>7}"
+            )
+        earned = summaries[0].top_tier_earns_its_cost
+        lines.append(f"  the dearest tier earns its cost in {earned}/{n_seeds} replications")
+        lines.append("")
+    return "\n".join(lines).rstrip()
+
+
 def format_comparison(
     results: Sequence[DetectorResult], *, lead_time: int = 5, title: str = ""
 ) -> str:
