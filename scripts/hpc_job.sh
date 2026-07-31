@@ -25,7 +25,12 @@
 #SBATCH --ntasks=1
 #SBATCH --gres=gpu:a100:1
 #SBATCH --cpus-per-task=8
-#SBATCH --mem=48G
+# Measured, not guessed: MaxRSS across array 8853412 was 1.4-2.4G on the
+# 5-member/5000-step/1000-rollout production config. 48G made the scheduler hunt
+# for a hole six times larger than anything the job has ever touched. 16G keeps
+# roughly 7x headroom over the observed peak; raise it deliberately if a config
+# grows (pixel observations will).
+#SBATCH --mem=16G
 #SBATCH --requeue
 #SBATCH --signal=B:SIGTERM@180
 
