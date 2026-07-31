@@ -74,7 +74,8 @@ class ConvEncoder(nn.Module):
         _check_flat(observations)
         frames = normalise_frames(observations)
         images = frames.reshape(-1, OBS_SIDE, OBS_SIDE, CHANNELS).permute(0, 3, 1, 2)
-        return self.net(images)
+        features: Tensor = self.net(images)
+        return features
 
 
 class ConvDecoder(nn.Module):
@@ -100,8 +101,6 @@ class ConvDecoder(nn.Module):
         )
 
     def forward(self, latent: Tensor) -> Tensor:
-        projected = self.project(latent).reshape(
-            -1, _BOTTLENECK_CHANNELS, _BOTTLENECK, _BOTTLENECK
-        )
+        projected = self.project(latent).reshape(-1, _BOTTLENECK_CHANNELS, _BOTTLENECK, _BOTTLENECK)
         images = self.net(projected)
         return torch.flatten(images.permute(0, 2, 3, 1), start_dim=1)
