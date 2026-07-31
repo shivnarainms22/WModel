@@ -18,6 +18,7 @@ import json
 import sys
 from pathlib import Path
 
+from wmfd.detectors.conformal import ConformalLatentDetector
 from wmfd.detectors.precomputed import PrecomputedDetector
 from wmfd.detectors.trivial import (
     LatentDriftDetector,
@@ -80,6 +81,11 @@ def main() -> int:
         MotionEnergyDetector(),
         LatentDriftDetector(),
         ReconstructionErrorDetector(),
+        # A second sophisticated detector, so the Phase 1 claim does not
+        # generalise over "sophisticated detectors" from a sample of one. It
+        # calibrates against the whole trace set, which is why it takes the
+        # traces at construction rather than scoring one in isolation.
+        ConformalLatentDetector(traces),
     ]
     for name, scores in loaded.precomputed_scores.items():
         # Both disagreement detectors cost one forward pass per rollout, and the
