@@ -93,6 +93,10 @@ Distilled from TinyLM, DiffMamba, and Parameter Golf. Each line cost hours once.
 `short` = 2 days but CPU only.
 
 **Environment**
+- On a login node: `source scripts/env.sh` (source it, don't execute it). It
+  loads the module, activates `wmfd`, fixes PATH shadowing, and health-checks
+  the env. A fresh shell or a different login node has none of this — the
+  symptom is `ModuleNotFoundError: No module named 'wmfd'`.
 - `module load anaconda3/2024.06 cuda/12.8.0`
 - Driver is 570.x → torch must be **cu128**. A cu130 wheel imports fine and then
   reports `is_available() == False`, wasting the allocation.
