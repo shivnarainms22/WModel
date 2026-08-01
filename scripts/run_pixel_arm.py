@@ -234,9 +234,14 @@ def main() -> int:
         for i in range(args.eval_rollouts)
     ]
 
-    imagined = np.stack([t.imagined_states for t in traces])
-    real = np.stack([t.real_states for t in traces]).astype(float)
+    # float32, not float64. At 1000 rollouts x 50 steps x 12288 these arrays are
+    # 2.5 GB each in single precision and 5 GB in double, and both are live at
+    # once alongside a 9.8 GB replay buffer. A standard deviation does not need
+    # the extra precision; the node does need the memory.
+    imagined = np.stack([t.imagined_states for t in traces]).astype(np.float32)
+    real = np.stack([t.real_states for t in traces]).astype(np.float32)
     ratio = spread_ratio(imagined, real)
+    del imagined, real
     print(f"\nspread ratio (imagined/real across rollouts): {ratio:.3f}")
     print("  the arm's primary outcome measure; predicted before training, see the spec")
 

@@ -76,3 +76,22 @@ def test_rejects_non_positive_counts():
 def test_rejects_non_positive_horizon():
     with pytest.raises(ValueError, match="horizon"):
         collect_trajectories(_env, n_trajectories=1, horizon=0, seed=0)
+
+
+def test_observations_and_next_observations_share_one_buffer():
+    """Storing both as independent stacks duplicates every frame.
+
+    Invisible on state vectors. At 64x64x3 it doubles a 9.8 GB replay buffer to
+    19.7 GB, which is the difference between fitting a cluster node and OOMing an
+    hour into the run, after collection.
+    """
+    buffer = collect_trajectories(_env, n_trajectories=1, horizon=5, seed=0)
+    trajectory = buffer.trajectories[0]
+    assert np.shares_memory(trajectory.observations, trajectory.next_observations)
+
+
+def test_next_observation_is_the_following_observation():
+    """The overlap must be a genuine shift, not an off-by-one."""
+    buffer = collect_trajectories(_env, n_trajectories=1, horizon=5, seed=0)
+    trajectory = buffer.trajectories[0]
+    assert np.array_equal(trajectory.observations[1:], trajectory.next_observations[:-1])
