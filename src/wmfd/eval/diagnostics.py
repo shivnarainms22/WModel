@@ -66,6 +66,25 @@ def spread_ratio(imagined: np.ndarray, real: np.ndarray) -> float:
     return across_rollout_spread(imagined) / denominator
 
 
+def rank_correlation(x: np.ndarray, y: np.ndarray) -> float:
+    """Spearman correlation between two 1-D arrays, ties averaged.
+
+    Shared rather than reimplemented per caller: the mechanism test and the
+    step-controlled correlation must agree on what a rank is, and two copies of
+    tie handling drift silently.
+    """
+    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+    if x.shape != y.shape:
+        raise ValueError(f"shape mismatch: {x.shape} vs {y.shape}")
+    if x.ndim != 1:
+        raise ValueError(f"expected 1-D arrays, got {x.shape}")
+    if x.size < 2:
+        raise ValueError("need at least 2 points to correlate")
+    if np.std(x) == 0.0 or np.std(y) == 0.0:
+        return float("nan")
+    return float(np.corrcoef(_average_tie_ranks(x), _average_tie_ranks(y))[0, 1])
+
+
 def step_controlled_spearman(scores: np.ndarray, labels: np.ndarray) -> float:
     """Mean across steps of the across-rollout rank correlation at that step.
 
@@ -90,5 +109,5 @@ def step_controlled_spearman(scores: np.ndarray, labels: np.ndarray) -> float:
         # the fraction of degenerate steps.
         if np.std(a) == 0.0 or np.std(b) == 0.0:
             continue
-        per_step.append(float(np.corrcoef(_average_tie_ranks(a), _average_tie_ranks(b))[0, 1]))
+        per_step.append(rank_correlation(a, b))
     return float(np.mean(per_step)) if per_step else float("nan")

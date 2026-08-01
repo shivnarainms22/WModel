@@ -3,6 +3,7 @@ import pytest
 
 from wmfd.eval.diagnostics import (
     across_rollout_spread,
+    rank_correlation,
     spread_ratio,
     step_controlled_spearman,
 )
@@ -127,3 +128,39 @@ def test_ratio_is_scale_invariant_in_the_units_of_the_state():
     real = rng.normal(size=(30, 4, 2))
     imagined = rng.normal(scale=3.0, size=(30, 4, 2))
     assert spread_ratio(imagined, real) == pytest.approx(spread_ratio(2 * imagined, 2 * real))
+
+
+# --- rank_correlation, shared by the mechanism test and the per-step form -----
+
+
+def test_rank_correlation_is_one_for_a_monotonic_relationship():
+    x = np.array([1.0, 2.0, 3.0, 4.0])
+    assert rank_correlation(x, x**3) == pytest.approx(1.0)
+
+
+def test_rank_correlation_is_minus_one_when_reversed():
+    x = np.array([1.0, 2.0, 3.0, 4.0])
+    assert rank_correlation(x, -x) == pytest.approx(-1.0)
+
+
+def test_rank_correlation_reproduces_the_dmc_four_point_relationship():
+    """The finding this whole arm exists to extend, as a regression guard."""
+    ratios = np.array([13.047, 4.521, 1.033, 0.913])
+    aurocs = np.array([0.7782, 0.6905, 0.5599, 0.4728])
+    assert rank_correlation(ratios, aurocs) == pytest.approx(1.0)
+
+
+def test_rank_correlation_handles_ties_without_bias():
+    a = np.array([1.0, 1.0, 2.0, 3.0])
+    b = np.array([5.0, 6.0, 7.0, 8.0])
+    order = [3, 1, 0, 2]
+    assert rank_correlation(a, b) == pytest.approx(rank_correlation(a[order], b[order]))
+
+
+def test_rank_correlation_is_nan_for_a_constant_input():
+    assert np.isnan(rank_correlation(np.ones(4), np.arange(4.0)))
+
+
+def test_rank_correlation_rejects_too_few_points():
+    with pytest.raises(ValueError, match="at least 2"):
+        rank_correlation(np.array([1.0]), np.array([2.0]))
