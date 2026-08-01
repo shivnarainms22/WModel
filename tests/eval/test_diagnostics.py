@@ -1,7 +1,11 @@
 import numpy as np
 import pytest
 
-from wmfd.eval.diagnostics import step_controlled_spearman
+from wmfd.eval.diagnostics import (
+    across_rollout_spread,
+    spread_ratio,
+    step_controlled_spearman,
+)
 
 
 def test_perfect_ordering_within_every_step():
@@ -66,3 +70,60 @@ def test_rejects_one_dimensional_input():
 def test_rejects_a_single_rollout():
     with pytest.raises(ValueError, match="at least 2"):
         step_controlled_spearman(np.zeros((1, 4)), np.zeros((1, 4)))
+
+
+# --- spread_ratio: the pixel arm's primary outcome measure ---------------------
+
+
+def test_ratio_is_one_when_imagination_matches_reality():
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(50, 6, 3))
+    assert spread_ratio(x, x) == pytest.approx(1.0)
+
+
+def test_ratio_exceeds_one_when_imagination_is_over_dispersed():
+    rng = np.random.default_rng(0)
+    real = rng.normal(scale=0.1, size=(50, 6, 3))
+    imagined = rng.normal(scale=1.0, size=(50, 6, 3))
+    assert spread_ratio(imagined, real) > 5.0
+
+
+def test_ratio_below_one_when_imagination_is_under_dispersed():
+    rng = np.random.default_rng(0)
+    real = rng.normal(scale=1.0, size=(50, 6, 3))
+    imagined = rng.normal(scale=0.1, size=(50, 6, 3))
+    assert spread_ratio(imagined, real) < 0.5
+
+
+def test_spread_is_computed_per_step_then_averaged():
+    """Pooling across steps lets one late high-variance step dominate, and on a
+    diverging model late steps are exactly where the variance lives."""
+    real = np.zeros((10, 3, 1))
+    real[:, 2, :] = np.arange(10)[:, None] * 100.0  # huge spread, last step only
+    per_step = across_rollout_spread(real)
+    pooled = float(real.std())
+    assert not np.isclose(per_step, pooled)
+
+
+def test_zero_real_spread_is_reported_not_silently_infinite():
+    with pytest.raises(ValueError, match="zero spread"):
+        spread_ratio(np.ones((5, 3, 2)), np.zeros((5, 3, 2)))
+
+
+def test_spread_rejects_a_single_rollout():
+    with pytest.raises(ValueError, match="at least 2"):
+        across_rollout_spread(np.zeros((1, 3, 2)))
+
+
+def test_spread_rejects_wrong_rank():
+    with pytest.raises(ValueError, match="n_rollouts"):
+        across_rollout_spread(np.zeros((3, 2)))
+
+
+def test_ratio_is_scale_invariant_in_the_units_of_the_state():
+    """Doubling both sides changes nothing: the ratio measures relative
+    dispersion, so it stays comparable across environments with different units."""
+    rng = np.random.default_rng(0)
+    real = rng.normal(size=(30, 4, 2))
+    imagined = rng.normal(scale=3.0, size=(30, 4, 2))
+    assert spread_ratio(imagined, real) == pytest.approx(spread_ratio(2 * imagined, 2 * real))

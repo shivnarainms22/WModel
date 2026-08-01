@@ -22,7 +22,11 @@ from pathlib import Path
 
 import numpy as np
 
-from wmfd.eval.diagnostics import step_controlled_spearman
+from wmfd.eval.diagnostics import (
+    across_rollout_spread,
+    spread_ratio,
+    step_controlled_spearman,
+)
 from wmfd.rollout.persist import load_traces
 
 
@@ -44,9 +48,10 @@ def describe(run_dir: Path) -> str:
     # Collapse indicator: an imagination that has stopped tracking the world has
     # less across-rollout spread than the world does. Compared per step so the
     # ratio is not dominated by late-rollout blowup.
-    imagined_spread = imagined.std(axis=0).mean()
-    real_spread = real.std(axis=0).mean()
-    latent_spread = latents.std(axis=0).mean()
+    imagined_spread = across_rollout_spread(imagined)
+    real_spread = across_rollout_spread(real)
+    latent_spread = across_rollout_spread(latents)
+    ratio = spread_ratio(imagined, real)
 
     # The bland-imagination test: if the model answers uncertainty by predicting
     # something static, its reconstruction is *easy* exactly when it is wrong.
@@ -68,7 +73,7 @@ def describe(run_dir: Path) -> str:
         f"  step-controlled spearman(imagined motion, divergence) = "
         f"{step_controlled_spearman(per_step_motion, divergence):+.4f}",
         f"  across-rollout spread: imagined={imagined_spread:.4f} real={real_spread:.4f}"
-        f"  ratio={imagined_spread / real_spread if real_spread else float('nan'):.3f}",
+        f"  ratio={ratio:.3f}",
         f"  latent across-rollout spread = {latent_spread:.4f}",
         f"  imagined motion  worst-quartile={motion[worst].mean():.4f}"
         f"  best-quartile={motion[best].mean():.4f}"
