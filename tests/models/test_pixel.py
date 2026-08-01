@@ -163,3 +163,54 @@ def test_is_a_pixel_rssm_not_a_bare_rssm():
     """Guards against a refactor that returns RSSM and silently drops the
     target normalisation."""
     assert isinstance(build_pixel_rssm(action_dim=3), PixelRSSM)
+
+
+# --- the reconstruction/KL scale mismatch that collapsed the first pixel runs ---
+
+
+def test_pixel_model_sums_reconstruction_over_pixels():
+    """Averaged over 12288 dims, the term is ~300x smaller than a 1-nat KL floor.
+
+    Observed on the cluster: kl pinned at exactly 1.0000 for all 5000 steps while
+    recon fell to 0.0034. A floor the KL rests on contributes no gradient, so
+    nothing pushes the posterior away from the prior and the latent carries no
+    information -- the model could not beat predicting the mean frame.
+    """
+    assert build_pixel_rssm(action_dim=3).config.recon_reduction == "sum"
+
+
+def test_summed_reconstruction_is_commensurable_with_the_kl_floor():
+    torch.manual_seed(0)
+    model = build_pixel_rssm(action_dim=3, hidden_dim=32, deter_dim=32, stoch_dim=8)
+    obs = torch.rand(2, 4, FLAT)
+    losses = model.loss(obs, torch.zeros(2, 4, 3), obs)
+    assert losses.reconstruction.item() > losses.kl.item()
+
+
+def test_averaged_reconstruction_would_be_swamped_by_the_floor():
+    """Documents the failure, so the reduction is never 'simplified' back."""
+    torch.manual_seed(0)
+    config = RSSMConfig(state_dim=FLAT, action_dim=3, hidden_dim=32, deter_dim=32, stoch_dim=8)
+    from wmfd.models.conv import ConvDecoder, ConvEncoder
+
+    averaged = RSSM(
+        config,
+        obs_encoder=ConvEncoder(hidden_dim=32),
+        decoder=ConvDecoder(latent_dim=40),
+    )
+    obs = torch.rand(2, 4, FLAT)
+    losses = averaged.loss(obs, torch.zeros(2, 4, 3), obs)
+    assert losses.reconstruction.item() < losses.kl.item()
+
+
+def test_state_vector_models_keep_the_averaged_reduction():
+    """The DMC arm's results were produced with 'mean'. Changing its default
+    would silently make those runs irreproducible."""
+    assert RSSMConfig(state_dim=5, action_dim=1).recon_reduction == "mean"
+
+
+def test_rejects_an_unknown_reduction():
+    import pytest
+
+    with pytest.raises(ValueError, match="recon_reduction"):
+        RSSMConfig(state_dim=5, action_dim=1, recon_reduction="median")

@@ -48,6 +48,12 @@ def build_pixel_rssm(
         stoch_dim=stoch_dim,
         hidden_dim=hidden_dim,
         free_nats=free_nats,
+        # Summed over the 12288 pixels, not averaged. Averaged, the term is
+        # ~300x smaller than a 1-nat KL floor: the floor stops contributing
+        # gradient, the posterior collapses onto the prior, and the model
+        # cannot beat predicting the mean frame. Measured on ViZDoom, where
+        # kl sat at exactly 1.0000 for all 5000 steps.
+        recon_reduction="sum",
     )
     encoder: nn.Module = ConvEncoder(hidden_dim=hidden_dim)
     decoder: nn.Module = ConvDecoder(latent_dim=deter_dim + stoch_dim)

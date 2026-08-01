@@ -185,12 +185,12 @@ def main() -> int:
         ),
         checkpoint_dir=args.out / "model",
     )
-    if history.total:
-        print(
-            f"  loss {history.total[0]:.4f} -> {history.total[-1]:.4f} | "
-            f"recon {history.reconstruction[0]:.4f} -> {history.reconstruction[-1]:.4f} | "
-            f"kl {history.kl[0]:.4f} -> {history.kl[-1]:.4f}"
-        )
+    # summarise(), not a hand-rolled print: it warns when the KL rests on the
+    # free-nats floor. That warning is the signature of the failure that cost
+    # this arm its first three runs -- kl pinned at exactly 1.0000 for 5000
+    # steps, no gradient from the floor, posterior collapsed onto the prior --
+    # and it was already implemented and already called by the DMC script.
+    print("  " + history.summarise(free_nats=args.free_nats))
 
     # ---- the training gate, before any detector number is read ----
     held_out = collect_trajectories(
