@@ -48,6 +48,7 @@ from wmfd.detectors.trivial import (
 )
 from wmfd.eval.gate import evaluate_gate
 from wmfd.eval.harness import (
+    LEAD_TIMES,
     derive_taus,
     describe_divergence,
     evaluate_detectors,
@@ -58,8 +59,6 @@ from wmfd.models.rssm import RSSM, RSSMConfig
 from wmfd.models.train import TrainConfig, train
 from wmfd.rollout.paired import paired_rollout
 from wmfd.rollout.persist import save_traces
-
-LEAD_TIMES = [1, 5, 10, 25]
 
 
 def check_data_arithmetic(args, *, max_epochs: float = 20.0) -> None:
