@@ -39,6 +39,43 @@ def test_encoder_rejects_a_wrong_width():
         raise AssertionError("expected ValueError")
 
 
+# --- rank must be preserved, like the MLP encoder it replaces ----------------
+#
+# `RSSM.encode` and `RSSM.step` accept unbatched input: the rollout path feeds one
+# observation at a time. `nn.Linear` preserves rank, so the default MLP encoder
+# returned 1-D for 1-D. A conv stack reshaping to (-1, C, H, W) silently promotes
+# everything to 2-D, and the failure lands two frames later as
+# "Tensors must have same number of dimensions: got 1 and 2".
+
+
+def test_encoder_preserves_unbatched_rank():
+    enc = ConvEncoder(hidden_dim=32)
+    assert enc(torch.zeros(FLAT)).shape == (32,)
+
+
+def test_decoder_preserves_unbatched_rank():
+    dec = ConvDecoder(latent_dim=16)
+    assert dec(torch.zeros(16)).shape == (FLAT,)
+
+
+def test_encoder_preserves_a_sequence_dimension():
+    """`observe` passes (B, T, state_dim) slices; `loss` may pass the whole thing."""
+    enc = ConvEncoder(hidden_dim=32)
+    assert enc(torch.zeros(2, 5, FLAT)).shape == (2, 5, 32)
+
+
+def test_decoder_preserves_a_sequence_dimension():
+    dec = ConvDecoder(latent_dim=16)
+    assert dec(torch.zeros(2, 5, 16)).shape == (2, 5, FLAT)
+
+
+def test_batched_and_unbatched_agree():
+    torch.manual_seed(0)
+    enc = ConvEncoder(hidden_dim=16)
+    frame = torch.rand(FLAT)
+    assert torch.allclose(enc(frame), enc(frame[None])[0], atol=1e-6)
+
+
 # --- normalisation, which must happen exactly once ---------------------------
 #
 # The buffer holds uint8 frames; the decoder emits unbounded floats. If the two

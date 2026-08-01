@@ -13,7 +13,8 @@ dependencies = [
   # main dependency, and its tests need no marker -- the pixel adapter is fully
   # laptop-testable, which is why the pixel arm is cheap to develop.
   "vizdoom>=1.3",
-  "pillow>=10.0",  # frame resize; already a transitive dep of nothing else here
+  "pillow>=10.0",  # frame resize for the 64x64 observation pipeline
+  "scipy>=1.11",  # uniform_filter, for the windowed SSIM divergence label
 ]
 
 # dm_control is NOT listed here: its labmaze dependency will not build on
@@ -52,5 +53,5 @@ strict = true
 # scikit-learn ships no py.typed marker. Used only for roc_auc_score, whose
 # return we cast explicitly at the call site.
 [[tool.mypy.overrides]]
-module = ["sklearn.*", "mujoco.*", "dm_control.*"]
+module = ["sklearn.*", "mujoco.*", "dm_control.*", "scipy.*", "vizdoom.*"]
 ignore_missing_imports = true

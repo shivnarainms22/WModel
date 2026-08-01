@@ -72,10 +72,15 @@ class ConvEncoder(nn.Module):
 
     def forward(self, observations: Tensor) -> Tensor:
         _check_flat(observations)
+        # Leading dimensions are folded away and restored. `nn.Linear` preserved
+        # rank, so the MLP encoder this replaces returned 1-D for the unbatched
+        # observation the rollout path feeds it. A bare reshape(-1, C, H, W) would
+        # promote that to 2-D and fail two frames later inside RSSM.encode.
+        leading = observations.shape[:-1]
         frames = normalise_frames(observations)
         images = frames.reshape(-1, OBS_SIDE, OBS_SIDE, CHANNELS).permute(0, 3, 1, 2)
         features: Tensor = self.net(images)
-        return features
+        return features.reshape(*leading, self.hidden_dim)
 
 
 class ConvDecoder(nn.Module):
@@ -101,6 +106,8 @@ class ConvDecoder(nn.Module):
         )
 
     def forward(self, latent: Tensor) -> Tensor:
+        leading = latent.shape[:-1]
         projected = self.project(latent).reshape(-1, _BOTTLENECK_CHANNELS, _BOTTLENECK, _BOTTLENECK)
         images = self.net(projected)
-        return torch.flatten(images.permute(0, 2, 3, 1), start_dim=1)
+        flat = torch.flatten(images.permute(0, 2, 3, 1), start_dim=1)
+        return flat.reshape(*leading, FLAT_DIM)
