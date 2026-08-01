@@ -15,7 +15,9 @@ from wmfd.models.train import (
 STATE_DIM, ACTION_DIM = 5, 2
 
 
-def _buffer(n_traj: int = 4, length: int = 20, seed: int = 0) -> ReplayBuffer:
+def _buffer(
+    n_traj: int = 4, length: int = 20, seed: int = 0, dtype: np.dtype | type = np.float64
+) -> ReplayBuffer:
     """Trajectories from a linear dynamical system: `s' = 0.9 s + B a`.
 
     The data must have learnable temporal structure. With i.i.d. random
@@ -34,11 +36,20 @@ def _buffer(n_traj: int = 4, length: int = 20, seed: int = 0) -> ReplayBuffer:
         states[0] = rng.normal(scale=0.1, size=STATE_DIM)
         for t in range(length):
             states[t + 1] = 0.9 * states[t] + projection @ actions[t]
+        # `dtype` exists so the uint8 pixel path can be exercised: an integer
+        # buffer must reach the device uncast, a floating one must not.
+        if np.issubdtype(np.dtype(dtype), np.integer):
+            scaled = np.clip((states - states.min()) * 40.0, 0, 255)
+            observations = scaled[:-1].astype(dtype)
+            next_observations = scaled[1:].astype(dtype)
+        else:
+            observations = states[:-1].astype(dtype)
+            next_observations = states[1:].astype(dtype)
         buf.add(
             Trajectory(
-                observations=states[:-1],
+                observations=observations,
                 actions=actions,
-                next_observations=states[1:],
+                next_observations=next_observations,
             )
         )
     return buf
@@ -198,6 +209,45 @@ def test_batch_tensors_follow_the_model_device(tmp_path):
 
     param_device = next(model.parameters()).device
     assert seen and all(d == param_device for d in seen)
+
+
+def test_integer_observations_transfer_without_a_host_side_float_cast(tmp_path):
+    """uint8 frames should reach the device as uint8, then normalise on it.
+
+    Not an OOM fix -- a batch is only 32x25x12288 -- but it is 4x less host-to-
+    device bandwidth on every one of 5000 steps, and it is what makes the uint8
+    replay buffer pay off past the point of merely fitting in host memory.
+    """
+    seen: list[torch.dtype] = []
+    model = _model()
+    real_loss = model.loss
+
+    def spy(obs, act, tgt):
+        seen.append(obs.dtype)
+        return real_loss(obs.float(), act, tgt.float())
+
+    model.loss = spy  # type: ignore[method-assign]
+    train(model, _buffer(dtype=np.uint8), _config(steps=2), checkpoint_dir=tmp_path)
+
+    assert seen and all(d == torch.uint8 for d in seen)
+
+
+def test_floating_observations_are_still_cast_to_float32(tmp_path):
+    """The DMC arm's buffers are float64. Passing those through unchanged would
+    give float64 tensors against float32 parameters -- a dtype mismatch, and
+    slower where it does work. Only integer buffers skip the cast."""
+    seen: list[torch.dtype] = []
+    model = _model()
+    real_loss = model.loss
+
+    def spy(obs, act, tgt):
+        seen.append(obs.dtype)
+        return real_loss(obs, act, tgt)
+
+    model.loss = spy  # type: ignore[method-assign]
+    train(model, _buffer(dtype=np.float64), _config(steps=2), checkpoint_dir=tmp_path)
+
+    assert seen and all(d == torch.float32 for d in seen)
 
 
 def test_history_records_the_loss_split(tmp_path):

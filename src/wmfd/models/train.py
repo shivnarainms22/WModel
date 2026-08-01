@@ -160,6 +160,20 @@ def load_checkpoint(path: Path, model: RSSM, optimizer: torch.optim.Optimizer) -
     return TrainState(step=int(payload["step"]), extra=dict(payload.get("extra", {})))
 
 
+def _to_device(array: np.ndarray, device: torch.device) -> torch.Tensor:
+    """Move observations to `device`, casting floats to float32 and integers not at all.
+
+    Pixel buffers hold `uint8` frames, and transferring them as uint8 is a quarter
+    of the host-to-device bandwidth on every step; the pixel encoder normalises
+    them once they arrive. Floating buffers must still be cast, because the DMC
+    arm's are float64 and float64 tensors against float32 parameters is a dtype
+    mismatch where it is not merely slower.
+    """
+    if np.issubdtype(array.dtype, np.integer):
+        return torch.as_tensor(array, device=device)
+    return torch.as_tensor(array, dtype=torch.float32, device=device)
+
+
 def train(
     model: RSSM,
     buffer: ReplayBuffer,
@@ -202,9 +216,9 @@ def train(
             seq_len=config.seq_len,
             seed=config.seed + step,
         )
-        observations = torch.as_tensor(batch.observations, dtype=torch.float32, device=device)
+        observations = _to_device(batch.observations, device)
         actions = torch.as_tensor(batch.actions, dtype=torch.float32, device=device)
-        targets = torch.as_tensor(batch.next_observations, dtype=torch.float32, device=device)
+        targets = _to_device(batch.next_observations, device)
 
         optimizer.zero_grad()
         losses = model.loss(observations, actions, targets)
