@@ -5,6 +5,7 @@ sequence is applied to both the real environment and the world model, so any
 difference in resulting state is attributable to the model alone.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -40,6 +41,7 @@ def paired_rollout(
     horizon: int,
     seed: int,
     model_seed: int | None = None,
+    divergence_fn: Callable[[np.ndarray, np.ndarray], float] = state_distance,
 ) -> PairedTrace:
     """Roll env and model forward together under a shared seeded action sequence.
 
@@ -52,6 +54,14 @@ def paired_rollout(
     what lets the two disagreement detectors mean different things. Holding it
     equal across an ensemble makes spread attributable to the models; varying it
     on a single model makes spread attributable to sampling, at the same cost.
+
+    `divergence_fn` decides what "drifted" means, and it is not a free choice.
+    State-vector environments use the default dimension-normalised L2. Pixel
+    environments must NOT: a per-pixel difference cannot tell a globally
+    brightness-shifted but structurally correct frame from a plausible-looking
+    wrong one, so `ssim_distance` is passed instead. Defaulting rather than
+    requiring it keeps every existing caller unchanged, but a pixel caller that
+    forgets gets a label the design doc rules out.
     """
     if horizon < 1:
         raise ValueError(f"horizon must be >= 1, got {horizon}")
@@ -82,7 +92,7 @@ def paired_rollout(
         imagined.append(imagined_state)
         latents.append(latent.copy())
         actions.append(action)
-        divergence.append(state_distance(real_state, imagined_state))
+        divergence.append(divergence_fn(real_state, imagined_state))
         recon.append(round_trip)
 
     return PairedTrace(

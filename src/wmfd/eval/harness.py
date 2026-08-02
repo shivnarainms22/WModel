@@ -42,6 +42,12 @@ from wmfd.protocols import Detector, Trace
 # band where the question is answerable.
 TAU_PERCENTILES = (50, 75, 90, 95, 99)
 
+#: Lead times every arm sweeps, in steps. Shared rather than per-script: the
+#: mechanism test compares AUROC at k=5 across the DMC and pixel arms, and two
+#: copies of this list could drift into comparing different lead times without
+#: anything failing.
+LEAD_TIMES = (1, 5, 10, 25)
+
 
 def derive_taus(traces: Sequence[Trace]) -> list[float]:
     """Thresholds at fixed percentiles of pooled per-step divergence."""

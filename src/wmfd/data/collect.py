@@ -40,21 +40,24 @@ def collect_trajectories(
         state = env.reset(trajectory_seed)
         rng = np.random.default_rng(trajectory_seed)
 
-        observations, actions, next_observations = [], [], []
+        # One array of T+1 states, sliced into two overlapping views. Stacking
+        # `observations` and `next_observations` separately stores every frame
+        # twice for no extra information -- invisible on state vectors, but at
+        # 64x64x3 it is the difference between a 9.8 GB replay buffer and a
+        # 19.7 GB one, and therefore between fitting a node and not.
+        states, actions = [state], []
         for _ in range(horizon):
             action = env.sample_action(rng)
-            next_state = env.step(action)
-
-            observations.append(state)
+            state = env.step(action)
             actions.append(action)
-            next_observations.append(next_state)
-            state = next_state
+            states.append(state)
 
+        stacked = np.stack(states)
         buffer.add(
             Trajectory(
-                observations=np.stack(observations),
+                observations=stacked[:-1],
                 actions=np.stack(actions),
-                next_observations=np.stack(next_observations),
+                next_observations=stacked[1:],
             )
         )
 

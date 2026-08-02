@@ -32,6 +32,15 @@ class RSSMConfig:
     min_std: float = 0.1
     kl_balance: float = 0.8
     free_nats: float = 1.0
+    #: How the reconstruction term reduces over observation dimensions.
+    #: "mean" divides by the observation width, which is harmless at 24 dims
+    #: and fatal at 12288: the term becomes ~300x smaller than a 1-nat KL
+    #: floor, the floor contributes no gradient, and the posterior collapses
+    #: onto the prior. Observed on ViZDoom -- kl pinned at exactly 1.0000 for
+    #: 5000 steps while recon fell to 0.0034. "sum" is the DreamerV3
+    #: formulation and keeps the two terms commensurable at any width.
+    #: Defaults to "mean" so the DMC arm reproduces exactly.
+    recon_reduction: str = "mean"
 
     def __post_init__(self) -> None:
         sizes = {
@@ -50,6 +59,10 @@ class RSSMConfig:
             raise ValueError(f"kl_balance must be in [0, 1], got {self.kl_balance}")
         if self.free_nats < 0:
             raise ValueError(f"free_nats must be >= 0, got {self.free_nats}")
+        if self.recon_reduction not in ("mean", "sum"):
+            raise ValueError(
+                f'recon_reduction must be "mean" or "sum", got {self.recon_reduction!r}'
+            )
 
 
 @dataclass(frozen=True)
@@ -64,7 +77,21 @@ class RSSMLosses:
 class RSSM(nn.Module):
     """Recurrent state-space world model over state vectors."""
 
-    def __init__(self, config: RSSMConfig) -> None:
+    def __init__(
+        self,
+        config: RSSMConfig,
+        *,
+        obs_encoder: nn.Module | None = None,
+        decoder: nn.Module | None = None,
+    ) -> None:
+        """Args:
+        config: sizes and loss weights.
+        obs_encoder: replaces the default MLP observation encoder. The pixel
+            arm injects a conv stack here. Supplying one means the MLP is
+            never constructed, which matters because a flattened 64x64 frame
+            would build a 12288-wide layer only to discard it.
+        decoder: replaces the default MLP decoder, on the same terms.
+        """
         super().__init__()
         self.config = config
         self.latent_dim = config.deter_dim + config.stoch_dim
@@ -72,8 +99,10 @@ class RSSM(nn.Module):
         h, d, s = config.hidden_dim, config.deter_dim, config.stoch_dim
 
         # Posterior: observation -> stochastic latent, given history.
-        self.obs_encoder = nn.Sequential(
-            nn.Linear(config.state_dim, h), nn.ELU(), nn.Linear(h, h), nn.ELU()
+        self.obs_encoder = (
+            obs_encoder
+            if obs_encoder is not None
+            else nn.Sequential(nn.Linear(config.state_dim, h), nn.ELU(), nn.Linear(h, h), nn.ELU())
         )
         self.posterior = nn.Sequential(nn.Linear(d + h, h), nn.ELU(), nn.Linear(h, 2 * s))
 
@@ -84,8 +113,12 @@ class RSSM(nn.Module):
         # Prior: deter -> stochastic latent, without seeing the observation.
         self.prior = nn.Sequential(nn.Linear(d, h), nn.ELU(), nn.Linear(h, 2 * s))
 
-        self.decoder = nn.Sequential(
-            nn.Linear(self.latent_dim, h), nn.ELU(), nn.Linear(h, config.state_dim)
+        self.decoder = (
+            decoder
+            if decoder is not None
+            else nn.Sequential(
+                nn.Linear(self.latent_dim, h), nn.ELU(), nn.Linear(h, config.state_dim)
+            )
         )
 
         # None means "draw from the global RNG", which is what training wants --
@@ -123,9 +156,21 @@ class RSSM(nn.Module):
 
     # -- WorldModel surface ----------------------------------------------
 
+    def _zeros(self, *shape: int, like: Tensor) -> Tensor:
+        """Zeroed recurrent state on the model's dtype, not the observation's.
+
+        `observations.new_zeros(...)` looked equivalent while every observation
+        was float32. It is not: the pixel arm feeds uint8 frames, and an integer
+        recurrent state reaches the GRU as `mat1 and mat2 must have the same
+        dtype`. Internal state belongs to the model.
+        """
+        # The tuple is passed, not unpacked: an empty shape must yield a scalar,
+        # and `torch.zeros()` with no size argument is a TypeError.
+        return torch.zeros(shape, dtype=next(self.parameters()).dtype, device=like.device)
+
     def encode(self, obs: Tensor) -> Tensor:
         """Initial latent from an observation, with zeroed deterministic history."""
-        deter = obs.new_zeros((*obs.shape[:-1], self.config.deter_dim))
+        deter = self._zeros(*obs.shape[:-1], self.config.deter_dim, like=obs)
         mean, std = self._dist(self.posterior(torch.cat([deter, self.obs_encoder(obs)], -1)))
         return torch.cat([deter, self._sample(mean, std)], dim=-1)
 
@@ -153,8 +198,8 @@ class RSSM(nn.Module):
         Shapes: (B, T, state_dim) and (B, T, action_dim) -> (B, T, latent_dim).
         """
         batch, horizon, _ = observations.shape
-        deter = observations.new_zeros(batch, self.config.deter_dim)
-        stoch = observations.new_zeros(batch, self.config.stoch_dim)
+        deter = self._zeros(batch, self.config.deter_dim, like=observations)
+        stoch = self._zeros(batch, self.config.stoch_dim, like=observations)
 
         latents = []
         for t in range(horizon):
@@ -195,11 +240,11 @@ class RSSM(nn.Module):
         which is precisely the failure this project sets out to measure.
         """
         batch, horizon, _ = observations.shape
-        deter = observations.new_zeros(batch, self.config.deter_dim)
-        stoch = observations.new_zeros(batch, self.config.stoch_dim)
+        deter = self._zeros(batch, self.config.deter_dim, like=observations)
+        stoch = self._zeros(batch, self.config.stoch_dim, like=observations)
 
-        recon_loss = observations.new_zeros(())
-        kl_loss = observations.new_zeros(())
+        recon_loss = self._zeros(like=observations)
+        kl_loss = self._zeros(like=observations)
 
         for t in range(horizon):
             deter = self.gru(self.pre_gru(torch.cat([stoch, actions[:, t]], dim=-1)), deter)
@@ -210,7 +255,11 @@ class RSSM(nn.Module):
             stoch = self._sample(post_mean, post_std)
 
             prediction = self.decoder(torch.cat([deter, stoch], dim=-1))
-            recon_loss = recon_loss + ((prediction - targets[:, t]) ** 2).mean()
+            squared = (prediction - targets[:, t]) ** 2
+            if self.config.recon_reduction == "sum":
+                recon_loss = recon_loss + squared.sum(dim=-1).mean()
+            else:
+                recon_loss = recon_loss + squared.mean()
 
             # Free bits: below `free_nats` the term is constant, so no gradient
             # flows. Without this the posterior and prior fight indefinitely —

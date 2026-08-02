@@ -28,6 +28,7 @@ from wmfd.detectors.trivial import (
 )
 from wmfd.eval.gate import evaluate_gate
 from wmfd.eval.harness import (
+    LEAD_TIMES,
     derive_taus,
     describe_divergence,
     evaluate_detectors,
@@ -35,7 +36,6 @@ from wmfd.eval.harness import (
 )
 from wmfd.rollout.persist import load_traces
 
-LEAD_TIMES = [1, 5, 10, 25]
 ENSEMBLE_COST_PER_MEMBER = 1.0
 
 
