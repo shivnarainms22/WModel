@@ -12,7 +12,21 @@
 #   bash scripts/submit_hpc.sh 0 STEPS=500 EVAL_ROLLOUTS=50 MEMBERS=2   # quick probe
 #
 # Array indices map to DMC tasks:
-#   0 cartpole/swingup   1 cartpole/balance   2 walker/walk   3 cheetah/run
+#   0 cartpole/swingup   1 cartpole/balance   2 walker/walk      3 cheetah/run
+#   4 pendulum/swingup   5 reacher/easy       6 ball_in_cup/catch 7 finger/spin
+#   8 walker/stand       9 hopper/hop        10 acrobot/swingup  11 fish/swim
+#
+# SUBMIT AT MOST FOUR ELEMENTS AT A TIME. The quota is four queued JOBS and array
+# elements count individually, so `--array=4-11` is eight jobs and risks rejection.
+# Run 4-7, wait for them to clear, then 8-11.
+#
+# Verify the task names exist before spending a queue slot on a typo:
+#   python -c "from dm_control import suite; \
+#     print([t for t in [('pendulum','swingup'),('reacher','easy'),\
+#     ('ball_in_cup','catch'),('finger','spin'),('walker','stand'),\
+#     ('hopper','hop'),('acrobot','swingup'),('fish','swim')] \
+#     if t not in suite.ALL_TASKS])"
+#   # prints [] if every name is valid
 #
 # The quota is four QUEUED jobs, not four simultaneous cards. Elements run as
 # GPUs free up — possibly hours apart — and each is a complete result on its own.

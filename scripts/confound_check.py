@@ -57,7 +57,7 @@ def pooled_spearman(scores: np.ndarray, labels: np.ndarray) -> float:
     return rank_correlation(scores.ravel(), labels.ravel())
 
 
-def analyse(run_dir: Path) -> str:
+def analyse(run_dir: Path) -> tuple[str, list[tuple[str, float, float]]]:
     loaded = load_traces(run_dir / "traces.npz")
     traces = loaded.traces
     meta = loaded.metadata
@@ -108,25 +108,96 @@ def analyse(run_dir: Path) -> str:
         note = TAXONOMY.get(name)
         if note:
             lines.append(f"  {'':<24}{note}")
+    return "\n".join(lines), rows
+
+
+#: Shrinkage above this counts as the confound materially distorting the number.
+SEVERE = 0.40
+
+
+def summarise(collected: dict[str, list[tuple[str, float, float]]]) -> str:
+    """Turn per-task numbers into the distribution the claim actually needs.
+
+    "The confound is task-dependent" is an anecdote from four tasks and a claim
+    from twelve. What matters is how often it bites and how badly, not its value
+    on any one task.
+    """
+    lines = ["=" * 72, "ACROSS TASKS", ""]
+
+    clock = collected.get("step_index", [])
+    if clock:
+        magnitudes = sorted((abs(p) for _, p, _ in clock), reverse=True)
+        lines += [
+            "  The clock alone -- zero rollout information by construction -- reached",
+            f"  pooled |rho| up to {magnitudes[0]:.4f} (median {np.median(magnitudes):.4f}) "
+            f"over {len(magnitudes)} tasks.",
+            "  Any pooled correlation below that magnitude is indistinguishable from",
+            "  reporting the rollout step.",
+            "",
+        ]
+
+    lines.append(
+        f"  {'detector':<24}{'tasks':>7}{'median shrink':>15}{'worst':>9}"
+        f"{'severe':>8}{'sign flips':>12}"
+    )
+    for name, rows in sorted(collected.items()):
+        if name == "step_index":
+            continue
+        shrinks, flips = [], 0
+        for _, pooled, controlled in rows:
+            if np.isnan(controlled) or abs(pooled) < 1e-9:
+                continue
+            shrinks.append(1.0 - abs(controlled) / abs(pooled))
+            if np.sign(pooled) != np.sign(controlled):
+                flips += 1
+        if not shrinks:
+            continue
+        severe = sum(1 for s in shrinks if s >= SEVERE)
+        lines.append(
+            f"  {name:<24}{len(shrinks):>7}{np.median(shrinks) * 100:>14.0f}%"
+            f"{max(shrinks) * 100:>8.0f}%{severe:>8}{flips:>12}"
+        )
+
+    lines += [
+        "",
+        f"  severe = shrinkage >= {SEVERE:.0%}, i.e. most of the reported association",
+        "  was the rollout step rather than the signal.",
+        "  sign flips = the pooled correlation pointed the opposite way once time",
+        "  was controlled, which is worse than being merely inflated.",
+    ]
     return "\n".join(lines)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_dirs", type=Path, nargs="+")
+    parser.add_argument(
+        "--summary-only",
+        action="store_true",
+        help="print only the across-task distribution, not each task's table",
+    )
     args = parser.parse_args()
 
     seen = 0
+    collected: dict[str, list[tuple[str, float, float]]] = {}
     for run_dir in args.run_dirs:
         if not (run_dir / "traces.npz").exists():
             print(f"skipping {run_dir}: no traces.npz", file=sys.stderr)
             continue
-        print(analyse(run_dir))
-        print()
+        table, rows = analyse(run_dir)
+        if not args.summary_only:
+            print(table)
+            print()
+        for name, pooled, controlled in rows:
+            collected.setdefault(name, []).append((run_dir.name, pooled, controlled))
         seen += 1
 
     if not seen:
         return 2
+
+    if seen > 1:
+        print(summarise(collected))
+        print()
     print("Reading: a large pooled value that collapses under step control was")
     print("measuring the rollout clock, not the model's uncertainty. `step_index`")
     print("is the calibration row -- it has no rollout information by construction,")

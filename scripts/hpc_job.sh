@@ -43,8 +43,32 @@ REPO="${HOME}/WModel"
 LOG_DIR="${SCRATCH}/WModel/logs"
 
 # One DMC task per array index — independent results, not shards of one result.
-DOMAINS=(cartpole cartpole walker cheetah)
-TASKS=(swingup balance walk run)
+#
+# Indices 0-3 are the original four. Indices 4-11 were added to characterise
+# *task-dependence*, which is the finding the first four could only hint at: the
+# pooled-vs-step-controlled confound was 42-76% on cheetah/run and negligible on
+# the other three, and four tasks cannot tell you how often that happens.
+#
+# Chosen to span state dimensionality (2 -> 24), smooth vs contact dynamics, and
+# stable vs chaotic, rather than to add volume:
+#
+#   4  pendulum/swingup    2-dim, the simplest dynamics in the suite
+#   5  reacher/easy        4-dim, goal-directed, near-trivial to model
+#   6  ball_in_cup/catch   8-dim, contact discontinuity
+#   7  finger/spin         6-dim, contact with a free object
+#   8  walker/stand        18-dim, THE CONTROL — see below
+#   9  hopper/hop          14-dim, contact-rich and unstable
+#  10  acrobot/swingup     4-dim, chaotic and underactuated; hardest to model
+#  11  fish/swim           24-dim, high-dimensional but smooth
+#
+# walker/stand is the designed comparison, not filler. walker/walk is the one task
+# where reconstruction_error inverts and conformal_latent fails, and we cannot say
+# whether that is a property of the *body* or of the *task*. walker/stand shares
+# the body and changes the task. If the inversion follows the body it appears in
+# both; if it follows the task it appears in neither. cartpole/balance vs swingup
+# already gives the same contrast on a body where nothing anomalous happens.
+DOMAINS=(cartpole cartpole walker cheetah pendulum reacher ball_in_cup finger walker hopper acrobot fish)
+TASKS=(swingup balance walk run swingup easy catch spin stand hop swingup swim)
 IDX="${SLURM_ARRAY_TASK_ID:-0}"
 DOMAIN="${DOMAINS[$IDX]}"
 TASK="${TASKS[$IDX]}"
