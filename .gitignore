@@ -19,3 +19,7 @@ venv/
 /data/
 *.ckpt
 *.pt
+
+# ViZDoom writes a config file on first run in the CWD.
+_vizdoom.ini
+_vizdoom/
