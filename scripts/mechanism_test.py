@@ -52,16 +52,37 @@ PREDICTED_SCENARIO_ORDER = ("basic", "defend_the_center", "my_way_home")
 TARGET_DETECTOR = "reconstruction_error"
 
 
-def _ratio_for(run_dir: Path, provenance: dict) -> float | None:
-    """Spread ratio, preferring a recomputation from traces over a stored value."""
+def _ratio_from_traces(run_dir: Path) -> float | None:
+    """Recompute the spread ratio from `traces.npz`, or None if absent.
+
+    Memory-hungry on pixel runs: 1000 rollouts x 50 steps x 12288 floats is ~2.5 GB
+    per array and both are live. Fine on a compute node, fatal on a shared login
+    node, which is where this gets run.
+    """
     traces_path = run_dir / "traces.npz"
-    if traces_path.exists():
-        loaded = load_traces(traces_path)
-        imagined = np.stack([t.imagined_states for t in loaded.traces]).astype(float)
-        real = np.stack([t.real_states for t in loaded.traces]).astype(float)
-        return spread_ratio(imagined, real)
+    if not traces_path.exists():
+        return None
+    loaded = load_traces(traces_path)
+    imagined = np.stack([t.imagined_states for t in loaded.traces]).astype(np.float32)
+    real = np.stack([t.real_states for t in loaded.traces]).astype(np.float32)
+    return spread_ratio(imagined, real)
+
+
+def _ratio_for(run_dir: Path, provenance: dict, *, recompute: bool) -> float | None:
+    """Spread ratio for a run: stored value by default, recomputed on request.
+
+    The stored value is not a shortcut. Pixel runs compute it at run time with the
+    same tested function over the same traces, so recomputing changes nothing --
+    except that loading three pixel trace files kills a login node. DMC runs
+    predate the field and are small, so those are recomputed regardless.
+
+    `--recompute` forces the check anyway, for when a stored value is in doubt and
+    the memory is available. Run it on a compute node.
+    """
     stored = provenance.get("spread_ratio")
-    return float(stored) if stored is not None else None
+    if stored is not None and not recompute:
+        return float(stored)
+    return _ratio_from_traces(run_dir)
 
 
 def main() -> int:
@@ -69,6 +90,12 @@ def main() -> int:
     parser.add_argument("run_dirs", type=Path, nargs="+")
     parser.add_argument("--lead-time", type=int, default=5)
     parser.add_argument("--detector", default=TARGET_DETECTOR)
+    parser.add_argument(
+        "--recompute",
+        action="store_true",
+        help="recompute every spread ratio from traces.npz instead of trusting "
+        "the stored value. Needs ~5 GB per pixel run -- use a compute node.",
+    )
     args = parser.parse_args()
 
     rows: list[tuple[str, float, float, str]] = []
@@ -101,7 +128,7 @@ def main() -> int:
             )
             continue
 
-        ratio = _ratio_for(run_dir, provenance)
+        ratio = _ratio_for(run_dir, provenance, recompute=args.recompute)
         if ratio is None:
             print(f"skipping {run_dir.name}: no traces and no stored spread ratio", file=sys.stderr)
             continue
