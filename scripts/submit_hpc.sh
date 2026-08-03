@@ -66,14 +66,24 @@ for kv in "$@"; do
     esac
 done
 
+# d1028 has killed six of our jobs with SIGKILL (exit 0:9) across three separate
+# arrays -- 8874829, 8853412 and 8906252. It is not the workload: MaxRSS was
+# 1.4-1.7G against a 16G request, and in the last array three of its four elements
+# died at identical elapsed times while the fourth on the same node completed.
+# Jobs on other nodes have never shown this. Excluding it is cheaper than
+# rediscovering it; override with EXCLUDE_NODES= to test whether it is fixed.
+EXCLUDE_NODES="${EXCLUDE_NODES-d1028}"
+
 echo "submitting array ${ARRAY_SPEC}"
 [[ "${EXPORTS}" != "ALL" ]] && echo "overrides: ${EXPORTS#ALL,}"
+[[ -n "${EXCLUDE_NODES}" ]] && echo "excluding nodes: ${EXCLUDE_NODES}"
 
 JID=$(sbatch \
     --array="${ARRAY_SPEC}" \
     --job-name="wmfd-gate" \
     --output="${LOG_DIR}/gate_%A_%a.log" \
     --export="${EXPORTS}" \
+    ${EXCLUDE_NODES:+--exclude="${EXCLUDE_NODES}"} \
     "${REPO}/scripts/hpc_job.sh" \
     | awk '{print $NF}')
 

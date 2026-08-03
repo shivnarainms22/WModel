@@ -52,14 +52,20 @@ for kv in "$@"; do
     esac
 done
 
+# See scripts/submit_hpc.sh: d1028 has SIGKILLed six jobs across three arrays with
+# MaxRSS at a tenth of the request. The same exclusion applies here.
+EXCLUDE_NODES="${EXCLUDE_NODES-d1028}"
+
 echo "submitting array ${ARRAY_SPEC}"
 [[ "${EXPORTS}" != "ALL" ]] && echo "overrides: ${EXPORTS#ALL,}"
+[[ -n "${EXCLUDE_NODES}" ]] && echo "excluding nodes: ${EXCLUDE_NODES}"
 
 JID=$(sbatch \
     --array="${ARRAY_SPEC}" \
     --job-name="wmfd-pixel" \
     --output="${LOG_DIR}/pixel_%A_%a.log" \
     --export="${EXPORTS}" \
+    ${EXCLUDE_NODES:+--exclude="${EXCLUDE_NODES}"} \
     "${REPO}/scripts/hpc_pixel_job.sh" \
     | awk '{print $NF}')
 
