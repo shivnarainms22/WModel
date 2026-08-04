@@ -70,7 +70,7 @@ def main() -> int:
 
     gaps = np.array([c - b for _, c, _, b in rows])
     print(
-        f"\n  {len(rows)} tasks · median headroom {np.median(gaps):+.4f} · "
+        f"\n  {len(rows)} tasks | median headroom {np.median(gaps):+.4f} | "
         f"max {gaps.max():+.4f} | ceiling ahead on {int((gaps > 0).sum())}/{len(rows)}"
     )
     if missing:
