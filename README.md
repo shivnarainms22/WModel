@@ -14,6 +14,9 @@ drifted. No annotators, no judge model, no contested labels.
 
 ---
 
+**→ [FINDINGS.md](FINDINGS.md) is the write-up**: three findings, two failed
+hypotheses, and the limitations that bound them.
+
 ## The result
 
 **On four DeepMind Control tasks across three seeds, and three ViZDoom scenarios:
