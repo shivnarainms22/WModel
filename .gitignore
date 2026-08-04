@@ -23,3 +23,6 @@ venv/
 # ViZDoom writes a config file on first run in the CWD.
 _vizdoom.ini
 _vizdoom/
+
+# Generated figures; regenerate with scripts/make_figures.py
+/figures/

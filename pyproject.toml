@@ -22,6 +22,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "ruff>=0.4", "mypy>=1.9"]
+# Only scripts/make_figures.py needs this, and nothing importable does, so it
+# stays out of the main dependency set.
+figures = ["matplotlib>=3.8"]
 cluster = ["dm_control>=1.0"]
 
 [build-system]
