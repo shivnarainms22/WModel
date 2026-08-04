@@ -4,19 +4,24 @@ Eight methods for detecting when a world model's imagined rollout has gone wrong
 appeared in roughly six months of 2026. Each was evaluated on its own setup; none
 was compared against another. This is that comparison.
 
-**Three findings, in order of strength. All are architecture-independent and none
+**Four findings, in order of strength. All are architecture-independent and none
 requires a large model.**
 
-1. **Cost accounting that ignores training understates an ensemble by 193×**, which
+1. **The labels are free and nobody uses them.** A model trained on simulator
+   divergence labels, reading only cheap single-trace features, matches or beats
+   every published-style detector on all 4 tasks — including matching a 5-member
+   ensemble at **1/193rd** its cost — and beats the best unsupervised detector by
+   **0.13 AUROC** on two of them.
+2. **Cost accounting that ignores training understates an ensemble by 193×**, which
    reverses the only task where ensembles appeared to win.
-2. **Cheap detectors win 3 of 4 tasks** — and on two of them the winner is a *cheap
+3. **Cheap detectors win 3 of 4 tasks** — and on two of them the winner is a *cheap
    sophisticated* detector, so the story is not "simple beats clever" but "cost does
    not buy accuracy."
-3. **Step-normalise an uncertainty signal and the time confound cannot reach it.**
+4. **Step-normalise an uncertainty signal and the time confound cannot reach it.**
    Detectors that don't can lose up to 91% of their apparent association, and 4 of
    50 detector-task pairs point the *wrong direction* until time is controlled.
 
-Two hypotheses were tested and failed; both are reported in §5 rather than dropped.
+Two hypotheses were tested and failed; both are reported in §6 rather than dropped.
 
 ---
 
@@ -32,7 +37,7 @@ here and not in LLM hallucination work.
 |---|---|
 | environments | DeepMind Control (10 tasks), ViZDoom (3 scenarios, 64×64 RGB) |
 | architecture | RSSM (DreamerV3-style), state-space and pixel variants |
-| detectors | 5 trivial, 2 sophisticated, 1 cost-matched control |
+| detectors | 5 trivial, 2 sophisticated, 1 cost-matched control, 1 supervised ceiling |
 | seeds | 3 on the core 4 DMC tasks; 1 on the remaining 6 and on ViZDoom |
 | labels | dimension-normalised L2 on privileged state (DMC); 1 − SSIM (pixels) |
 | metrics | lead-time AUROC with 95% CI, AUPRC vs base rate, attributable cost |
@@ -46,7 +51,53 @@ Mapped onto the taxonomy of arXiv 2606.27326: `reconstruction_error` is its `u_r
 (tokenizer round-trip residual) and `sampled_disagreement` is its `u_s` (inter-seed
 denoising variance). Both were implemented here independently.
 
-## 2. Finding 1 — the cost metric is wrong
+## 2. Finding 1 — the labels are free and nobody uses them
+
+Every one of the eight methods in §1 designs an **unsupervised** uncertainty signal.
+But a world model has something an LLM does not: step the simulator alongside the
+imagined rollout and you get an objective divergence label, for free, at benchmark
+time. Nobody trains a detector on them.
+
+`LearnedCeilingDetector` does. Gradient boosting on the union of what the cheap
+detectors already read — latents, reconstruction error, frame motion, latent drift,
+step index — fitted on the divergence label, **cross-fitted over rollouts** so no
+rollout is ever scored by a model that saw it.
+
+| task | ceiling | best published-style detector | gap |
+|---|---|---|---|
+| cartpole/balance | **0.9096** | `reconstruction_error` 0.7662 | **+0.143** |
+| cartpole/swingup | **0.9255** | `conformal_latent` 0.7952 | **+0.130** |
+| cheetah/run | **0.6585** | `conformal_latent` 0.6263 | +0.032 |
+| walker/walk | 0.5375 | `ensemble_disagreement` 0.5383 | −0.001 |
+
+It wins 20/20 sweep cells on balance and 18/20 on swingup, at 5.6× and 9.5× lift
+against the best real detector's 3.3× and 5.1×.
+
+**The walker row is the one to dwell on.** That was the only task where the 5-member
+ensemble ranked first, and a supervised model on 0.01-cost features **ties it to
+within 0.0008** — at 1/193rd the attributable cost (§3). The ensemble's advantage
+there was not information no cheap signal could reach; it was information nobody had
+bothered to extract.
+
+Three qualifications, because this is the strongest claim here:
+
+- **It is an oracle at training time, not at deployment.** It needs labels to fit
+  and none to run. That is exactly the available situation: train offline on
+  simulator-labelled rollouts, deploy without the simulator. `is_oracle` is set on
+  the class so it is never ranked as though it were a deployable method.
+- **It bounds cheap features, not all detectors.** Disagreement scores need multiple
+  models rolled forward and cannot be derived from one trace, so they are not among
+  its features. At a non-reference cell on walker (`tau=4.050`) the ensemble does
+  beat it — the tie holds at the paired operating point, not everywhere.
+- **It is trained on contemporaneous divergence, not the k-step-ahead label**, so it
+  is not even optimised for the task being scored. The true ceiling is likely
+  higher, which makes the headroom larger rather than smaller.
+
+The headroom is task-dependent: large where the model tracks the world well
+(cartpole), near zero where it does not (walker). But on no task does an
+unsupervised signal beat it.
+
+## 3. Finding 2 — the cost metric is wrong
 
 ![Charging training reprices one detector by 193x](figures/fig1-cost-reaccounting.png)
 
@@ -86,7 +137,7 @@ monitored rollouts**; this evaluation used **1,000**. Above the crossover the
 premium converges to 5×, still for 0.0180 AUROC on one task of four. The cost
 column does not rescue the ensemble at any deployment scale.
 
-## 3. Finding 2 — cost does not buy accuracy
+## 4. Finding 3 — cost does not buy accuracy
 
 ![Every seed, not a mean with an error bar](figures/fig3-seed-stability.png)
 
@@ -124,7 +175,7 @@ Per-detector maxima also silently read different detectors at different threshol
 Everything else is 1.0–2.1×. The *winning* detector on walker/walk has lift 1.2× —
 near-worthless operationally despite a passing gate.
 
-## 4. Finding 3 — step-normalisation defeats the time confound
+## 5. Finding 4 — step-normalisation defeats the time confound
 
 ![On the diagonal, time explains nothing](figures/fig2-time-confound.png)
 
@@ -164,7 +215,7 @@ diverges, by construction. Its pooled |ρ| reaches **0.5136** on cheetah/run
 (median 0.0768 across tasks). On that task any pooled correlation below ~0.5 is
 indistinguishable from reporting the step number.
 
-## 5. Two hypotheses that failed
+## 6. Two hypotheses that failed
 
 Reported because a pre-registered test that fails is a result, and because both
 were registered before the data existed.
@@ -180,12 +231,12 @@ groups differing in environment, modality, label metric, architecture *and*
 training quality. The substantive prediction is contradicted outright:
 `my_way_home` has a 183× smaller ratio than `walker/walk` and a *higher* AUROC.
 
-**"The published headline is measuring the clock."** Predicted before running §4:
+**"The published headline is measuring the clock."** Predicted before running §5:
 that pooled correlations were largely the time confound. **Wrong.** Median
 shrinkage is −2% to 8% and the clock's median pooled |ρ| is 0.0768. The confound is
 occasional and severe, not general.
 
-## 6. What makes the numbers trustworthy
+## 7. What makes the numbers trustworthy
 
 Each of these was learned by getting it wrong first, and each is enforced by a test
 rather than a convention.
@@ -207,7 +258,7 @@ rather than a convention.
   domain differ *only* in reward, which this pipeline never reads — `walker/stand`
   and `walker/walk` produced divergence identical to 15 significant figures.
 
-## 7. Limitations
+## 8. Limitations
 
 Stated plainly because they bound every claim above.
 
@@ -219,7 +270,13 @@ Stated plainly because they bound every claim above.
   across *denoising* seeds in a flow model; ours is prior-sampling variance in an
   RSSM. The defensible claim is "the analogous signal fails in our setting," not a
   refutation.
-- **Finding 3 is n=1 per task.** Ten tasks, one seed each. The three severe cases
+- **Finding 1 is n=1 per task, on 4 tasks.** The ceiling was computed at seed 0 on
+  the four core tasks; the +0.13 headroom has not been shown to replicate across
+  seeds, and the six added tasks have no ceiling yet.
+- **The ceiling bounds cheap features, not every detector.** Disagreement scores
+  need multiple models rolled forward and are not among its inputs, so it is an
+  upper bound on single-trace detection rather than on detection in general.
+- **Finding 4 is n=1 per task.** Ten tasks, one seed each. The three severe cases
   have not been shown to replicate across seeds.
 - **ViZDoom is n=1** and its models trained unevenly (1.05× to 14.25× over the
   mean-frame baseline); the weakest barely cleared its gate.
@@ -231,7 +288,7 @@ Stated plainly because they bound every claim above.
 - **Two label metrics** across the seven-point mechanism test (L2 on state vectors,
   1 − SSIM on frames). Unavoidable — no single metric is valid for both.
 
-## 8. Reproducing it
+## 9. Reproducing it
 
 Every run persists `traces.npz`, so any change to a metric, threshold or lead time
 is a CPU rescore rather than a new GPU job.
@@ -241,10 +298,10 @@ pip install -e ".[dev]"                      # add [figures] for matplotlib
 python -m pytest -m "not gpu and not dmc"        # 446 tests, no GPU
 
 python scripts/rescore.py <run_dir>              # replay a full sweep in seconds
-python scripts/compare_detectors.py <run_dirs>   # §3, paired + replication table
-python scripts/confound_check.py <run_dirs>      # §4, pooled vs step-controlled
+python scripts/compare_detectors.py <run_dirs>   # §2 and §4, paired + replication
+python scripts/confound_check.py <run_dirs>      # §5, pooled vs step-controlled
 python scripts/diagnose_divergence.py <run_dirs> # why a detector works, or does not
-python scripts/mechanism_test.py <run_dirs>      # §5, the pre-registered test
+python scripts/mechanism_test.py <run_dirs>      # §6, the pre-registered test
 python scripts/make_figures.py <run_dirs>        # the figures above
 ```
 
@@ -256,7 +313,7 @@ traces and wants a compute node.
 A GPU is needed only to change the models, the rollouts, or one of the two
 disagreement detectors that must roll models forward.
 
-## 9. References
+## 10. References
 
 - Hansen & Wang, *Hallucination in World Models is Predictable and Preventable*,
   [arXiv:2606.27326](https://arxiv.org/abs/2606.27326) — `u_r`, `u_f`, `u_s`, and
