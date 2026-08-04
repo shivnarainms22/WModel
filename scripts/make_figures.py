@@ -154,7 +154,11 @@ def figure_cost(runs, out: Path, task_filter: str = "walker/walk") -> None:
     label_pos = {}
     for names in groups.values():
         for name in names:
-            label_pos[name] = ("left", (12, -3)) if len(names) > 1 else ("center", (0, 11))
+            if name == MOVES:
+                # Its arrow runs to the right, so a side label lies along it.
+                label_pos[name] = ("center", (0, 13))
+            else:
+                label_pos[name] = ("left", (12, -3)) if len(names) > 1 else ("center", (0, 11))
 
     moved_ratio = None
     for name, infer, total, auroc in rows:
@@ -306,10 +310,15 @@ def figure_confound(run_dirs, out: Path) -> None:
     fig, axes = plt.subplots(rows, cols, figsize=(9.0, 3.1 * rows), sharex=True, sharey=True)
     axes = np.atleast_1d(axes).ravel()
 
+    # Fit the axes to the data, shared across panels. A fixed -1..1 left the whole
+    # lower-left half of every panel empty and compressed the deviations from the
+    # diagonal, which are the only thing the figure is for.
+    flat = [v for pts in collected.values() for pair in pts for v in pair]
+    lo, hi = min(flat) - 0.08, max(flat) + 0.08
+
     for ax, name in zip(axes, names, strict=False):
         pts = collected[name]
-        lim = 1.0
-        ax.plot([-lim, lim], [-lim, lim], color=GRID, lw=1.2, zorder=1)
+        ax.plot([-2, 2], [-2, 2], color=GRID, lw=1.2, zorder=1)
         ax.axhline(0, color=GRID, lw=0.8, zorder=1)
         ax.axvline(0, color=GRID, lw=0.8, zorder=1)
 
@@ -350,8 +359,8 @@ def figure_confound(run_dirs, out: Path) -> None:
             fontsize=7.5,
             color=ORANGE if flips or worst >= 0.4 else INK_2,
         )
-        ax.set_xlim(-lim, lim)
-        ax.set_ylim(-lim, lim)
+        ax.set_xlim(lo, hi)
+        ax.set_ylim(lo, hi)
         ax.set_aspect("equal")
 
     for ax in axes[len(names) :]:
@@ -404,23 +413,35 @@ def figure_seeds(runs, out: Path) -> None:
     fig, axes = plt.subplots(1, len(tasks), figsize=(3.4 * len(tasks), 3.6), sharex=True)
     axes = np.atleast_1d(axes)
 
+    # ONE row order for every panel. Sorting per panel while labelling only the
+    # first silently maps each panel's rows onto the wrong names: swingup's top row
+    # is conformal_latent, and read against cartpole's labels it becomes
+    # reconstruction_error. A shared axis demands a shared order.
+    everywhere = {n for d in replicated.values() for n in d}
+    order = sorted(
+        everywhere,
+        key=lambda n: np.mean([v for d in replicated.values() for v in d.get(n, [])] or [0.0]),
+    )
+
     for ax, task in zip(axes, tasks, strict=True):
-        detectors = sorted(replicated[task], key=lambda n: np.mean(replicated[task][n]))
         ax.grid(axis="x", zorder=0)
         ax.set_axisbelow(True)
         ax.axvline(0.5, color=GRID, lw=1.2, zorder=1)
-        for y, name in enumerate(detectors):
-            values = replicated[task][name]
-            best = name == detectors[-1]
-            colour = ORANGE if best else BLUE
+        winner = max(replicated[task], key=lambda n: np.mean(replicated[task][n]))
+        for y, name in enumerate(order):
+            values = replicated[task].get(name)
+            if not values:
+                continue
+            colour = ORANGE if name == winner else BLUE
             ax.plot(
                 values, [y] * len(values), "o", ms=8, color=colour, mec=SURFACE, mew=1.5, zorder=3
             )
-        ax.set_yticks(range(len(detectors)))
+        ax.set_yticks(range(len(order)))
         ax.set_yticklabels(
-            [n.replace("_", " ") for n in detectors] if task == tasks[0] else [""] * len(detectors),
+            [n.replace("_", " ") for n in order] if task == tasks[0] else [""] * len(order),
             fontsize=8,
         )
+        ax.set_ylim(-0.6, len(order) - 0.4)
         n_seeds = max(len(v) for v in replicated[task].values())
         ax.set_title(f"{task}\n{n_seeds} seeds", loc="left", fontsize=9.5, weight="bold")
 
