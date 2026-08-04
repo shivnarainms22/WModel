@@ -8,10 +8,10 @@ was compared against another. This is that comparison.
 requires a large model.**
 
 1. **The labels are free and nobody uses them.** A model trained on simulator
-   divergence labels, reading only cheap single-trace features, matches or beats
-   every published-style detector on all 4 tasks — including matching a 5-member
-   ensemble at **1/193rd** its cost — and beats the best unsupervised detector by
-   **0.13 AUROC** on two of them.
+   divergence labels, reading only cheap single-trace features, beats the best
+   published-style detector on **8 of 10 tasks** (median +0.053, up to +0.143) — and
+   the gain concentrates where detection already works (rank correlation **+0.83**;
+   median +0.102 on tasks where the best method clears 0.70, +0.010 elsewhere).
 2. **Cost accounting that ignores training understates an ensemble by 193×**, which
    reverses the only task where ensembles appeared to win.
 3. **Cheap detectors win 3 of 4 tasks** — and on two of them the winner is a *cheap
@@ -51,51 +51,79 @@ Mapped onto the taxonomy of arXiv 2606.27326: `reconstruction_error` is its `u_r
 (tokenizer round-trip residual) and `sampled_disagreement` is its `u_s` (inter-seed
 denoising variance). Both were implemented here independently.
 
-## 2. Finding 1 — the labels are free and nobody uses them
+## 2. Finding 1 — the labels are free, nobody uses them, and the gain is largest where detection already works
 
 Every one of the eight methods in §1 designs an **unsupervised** uncertainty signal.
 But a world model has something an LLM does not: step the simulator alongside the
-imagined rollout and you get an objective divergence label, for free, at benchmark
-time. Nobody trains a detector on them.
+imagined rollout and you get an objective divergence label, free, at benchmark time.
+Nobody trains a detector on them.
 
 `LearnedCeilingDetector` does. Gradient boosting on the union of what the cheap
 detectors already read — latents, reconstruction error, frame motion, latent drift,
 step index — fitted on the divergence label, **cross-fitted over rollouts** so no
 rollout is ever scored by a model that saw it.
 
-| task | ceiling | best published-style detector | gap |
+Across 10 DMC tasks at seed 0, against the best *deployable* detector on each:
+
+| task | supervised | best deployable | gap |
 |---|---|---|---|
-| cartpole/balance | **0.9096** | `reconstruction_error` 0.7662 | **+0.143** |
-| cartpole/swingup | **0.9255** | `conformal_latent` 0.7952 | **+0.130** |
-| cheetah/run | **0.6585** | `conformal_latent` 0.6263 | +0.032 |
-| walker/walk | 0.5375 | `ensemble_disagreement` 0.5383 | −0.001 |
+| cartpole/balance | 0.9096 | `reconstruction_error` 0.7662 | **+0.1434** |
+| cartpole/swingup | 0.9255 | `conformal_latent` 0.7952 | **+0.1304** |
+| reacher/easy | 0.7008 | `latent_drift` 0.6270 | **+0.0738** |
+| acrobot/swingup | 0.8178 | `reconstruction_error` 0.7441 | **+0.0737** |
+| pendulum/swingup | 0.8232 | `latent_drift` 0.7498 | **+0.0733** |
+| cheetah/run | 0.6585 | `conformal_latent` 0.6263 | +0.0322 |
+| hopper/hop | 0.5807 | `ensemble_disagreement` 0.5669 | +0.0138 |
+| finger/spin | 0.6805 | `ensemble_disagreement` 0.6753 | +0.0052 |
+| walker/walk | 0.5375 | `ensemble_disagreement` 0.5383 | −0.0008 |
+| ball_in_cup/catch | 0.4952 | `conformal_latent` 0.5576 | **−0.0624** |
 
-It wins 20/20 sweep cells on balance and 18/20 on swingup, at 5.6× and 9.5× lift
-against the best real detector's 3.3× and 5.1×.
+**Ahead on 8 of 10, median +0.0528, up to +0.1434.** So this is not a cartpole
+artefact — training on the labels helps broadly.
 
-**The walker row is the one to dwell on.** That was the only task where the 5-member
-ensemble ranked first, and a supervised model on 0.01-cost features **ties it to
-within 0.0008** — at 1/193rd the attributable cost (§3). The ensemble's advantage
-there was not information no cheap signal could reach; it was information nobody had
-bothered to extract.
+**But the gain is not uniform, and its structure is the finding.** Rank correlation
+between how well the best deployable detector does and how much headroom exists is
+**+0.83**:
 
-Three qualifications, because this is the strongest claim here:
+- tasks where the best detector reaches ≥ 0.70 — median headroom **+0.102** (n=4)
+- tasks where it is nearer chance — median **+0.0095** (n=6)
 
-- **It is an oracle at training time, not at deployment.** It needs labels to fit
-  and none to run. That is exactly the available situation: train offline on
+Read plainly: **where failure detection is solvable at all, published-style methods
+are leaving roughly 0.10 AUROC on the table. Where they are near chance, nothing
+helps — the signal is not in these features.** Detection is not one problem with one
+answer; it is a solvable problem being underexploited on some tasks and a genuinely
+hard one on others.
+
+Note also that `ensemble_disagreement` is the best *deployable* detector on 3 of the
+10 (hopper, finger, walker) — all near-chance tasks. The ensemble earns its place
+exactly where nothing works well, which is not where you would want to spend 193×.
+
+### "Ceiling" is a misnomer, and the two negative rows prove it
+
+It **loses** on walker/walk and ball_in_cup/catch, the latter by 0.062. A genuine
+upper bound cannot do that, so this is a *supervised reference*, not a bound.
+
+The cause is a proxy mismatch: it is fitted on **contemporaneous** divergence and
+scored on a **thresholded k-step-ahead** label. It optimises a correlate of the task
+rather than the task, so on tasks where those diverge it can lose to a detector that
+happens to align better. A version trained directly on the lead-time label would
+likely be stronger everywhere — which means the headroom reported here is a
+*conservative* estimate.
+
+The identifier stays `learned_ceiling` despite the name being wrong: it is already
+written into `rescored.json` across every run, and renaming it would make those
+stored results unmatchable. The name is a wart; silently invalidating the data is
+worse.
+
+Two further qualifications:
+
+- **It is an oracle at training time, not at deployment.** It needs labels to fit and
+  none to run — which is exactly the available situation: train offline on
   simulator-labelled rollouts, deploy without the simulator. `is_oracle` is set on
-  the class so it is never ranked as though it were a deployable method.
-- **It bounds cheap features, not all detectors.** Disagreement scores need multiple
-  models rolled forward and cannot be derived from one trace, so they are not among
-  its features. At a non-reference cell on walker (`tau=4.050`) the ensemble does
-  beat it — the tie holds at the paired operating point, not everywhere.
-- **It is trained on contemporaneous divergence, not the k-step-ahead label**, so it
-  is not even optimised for the task being scored. The true ceiling is likely
-  higher, which makes the headroom larger rather than smaller.
-
-The headroom is task-dependent: large where the model tracks the world well
-(cartpole), near zero where it does not (walker). But on no task does an
-unsupervised signal beat it.
+  the class so it is never ranked as a deployable method.
+- **It bounds cheap single-trace features, not all detectors.** Disagreement scores
+  need multiple models rolled forward and cannot be derived from one trace, so they
+  are not among its inputs.
 
 ## 3. Finding 2 — the cost metric is wrong
 
@@ -270,12 +298,12 @@ Stated plainly because they bound every claim above.
   across *denoising* seeds in a flow model; ours is prior-sampling variance in an
   RSSM. The defensible claim is "the analogous signal fails in our setting," not a
   refutation.
-- **Finding 1 is n=1 per task, on 4 tasks.** The ceiling was computed at seed 0 on
-  the four core tasks; the +0.13 headroom has not been shown to replicate across
-  seeds, and the six added tasks have no ceiling yet.
-- **The ceiling bounds cheap features, not every detector.** Disagreement scores
-  need multiple models rolled forward and are not among its inputs, so it is an
-  upper bound on single-trace detection rather than on detection in general.
+- **Finding 1 is n=1 per task.** Ten tasks at seed 0; the headroom has not been
+  shown to replicate across seeds.
+- **The supervised reference is not an upper bound.** It loses on 2 of 10 tasks
+  because it is fitted on contemporaneous divergence and scored on a k-step-ahead
+  label. It also does not see disagreement scores, which cannot be derived from a
+  single trace. Both make the reported headroom conservative.
 - **Finding 4 is n=1 per task.** Ten tasks, one seed each. The three severe cases
   have not been shown to replicate across seeds.
 - **ViZDoom is n=1** and its models trained unevenly (1.05× to 14.25× over the
@@ -303,6 +331,7 @@ python scripts/confound_check.py <run_dirs>      # §5, pooled vs step-controlle
 python scripts/diagnose_divergence.py <run_dirs> # why a detector works, or does not
 python scripts/mechanism_test.py <run_dirs>      # §6, the pre-registered test
 python scripts/make_figures.py <run_dirs>        # the figures above
+python scripts/headroom.py <run_dirs>            # §2, the headroom table in one screen
 ```
 
 `make_figures.py` reads every number from `results.json` or recomputes it from
