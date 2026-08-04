@@ -52,6 +52,26 @@ TAXONOMY = {
 }
 
 
+def divergence_fingerprint(run_dir: Path) -> str:
+    """Hash of a run's divergence array, to catch environments duplicated by name.
+
+    Many DMC tasks within a domain differ only in their reward function, and this
+    project never reads reward: rollouts use random actions and divergence is
+    measured on privileged simulator state. `walker/stand` and `walker/walk` are
+    therefore the *same environment* here, with divergence equal to full float
+    precision, and counting both would put a duplicate inside every "N of M tasks"
+    claim.
+
+    `cartpole/balance` vs `swingup` is the contrasting case and genuinely differs,
+    because those vary the initial state distribution rather than only the reward.
+    """
+    import hashlib
+
+    loaded = load_traces(run_dir / "traces.npz")
+    divergence = np.stack([t.divergence for t in loaded.traces])
+    return hashlib.sha256(np.ascontiguousarray(divergence, dtype=np.float64)).hexdigest()
+
+
 def pooled_spearman(scores: np.ndarray, labels: np.ndarray) -> float:
     """Correlation over every (rollout, step) pair, the commonly reported form."""
     return rank_correlation(scores.ravel(), labels.ravel())
@@ -180,10 +200,27 @@ def main() -> int:
 
     seen = 0
     collected: dict[str, list[tuple[str, float, float]]] = {}
+    # Identical divergence means identical environment, whatever the task is
+    # called. In DMC many tasks within a domain differ ONLY in reward -- and this
+    # project never reads reward, so walker/stand and walker/walk are the same
+    # environment here, with divergence arrays equal to full float precision.
+    # Counting both would silently put a duplicate inside every "N of M tasks"
+    # claim, which is worse than losing a task.
+    fingerprints: dict[str, str] = {}
     for run_dir in args.run_dirs:
         if not (run_dir / "traces.npz").exists():
             print(f"skipping {run_dir}: no traces.npz", file=sys.stderr)
             continue
+        fingerprint = divergence_fingerprint(run_dir)
+        if fingerprint in fingerprints:
+            print(
+                f"EXCLUDING {run_dir.name}: its divergence is identical to "
+                f"{fingerprints[fingerprint]}, so it is the same environment under "
+                f"another name (reward-only task variant) and would double-count",
+                file=sys.stderr,
+            )
+            continue
+        fingerprints[fingerprint] = run_dir.name
         table, rows = analyse(run_dir)
         if not args.summary_only:
             print(table)
