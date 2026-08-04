@@ -451,7 +451,9 @@ def figure_seeds(runs, out: Path) -> None:
         color=INK_2,
     )
     fig.suptitle(
-        "Every seed, not a mean with an error bar: the winner never changes.",
+        "Every seed plotted, not a mean with an error bar: within a task,
+"
+        "the winner is the same in every seed.",
         x=0.01,
         ha="left",
         fontsize=11.5,
