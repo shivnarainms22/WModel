@@ -24,5 +24,3 @@ venv/
 _vizdoom.ini
 _vizdoom/
 
-# Generated figures; regenerate with scripts/make_figures.py
-/figures/

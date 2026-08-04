@@ -450,8 +450,10 @@ def main() -> int:
     parser.add_argument("--out", type=Path, default=Path("figures"))
     parser.add_argument(
         "--only",
-        default="cost,confound,seeds",
-        help="comma-separated subset. 'confound' reads traces and needs a compute node.",
+        default="cost,seeds",
+        help="comma-separated subset of cost,seeds,confound. Defaults to the two "
+        "that read results.json only; 'confound' recomputes from traces and needs a "
+        "compute node, so it is opt-in rather than a login-node OOM.",
     )
     parser.add_argument("--cost-task", default="walker/walk")
     args = parser.parse_args()

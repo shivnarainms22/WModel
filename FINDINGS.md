@@ -48,6 +48,12 @@ denoising variance). Both were implemented here independently.
 
 ## 2. Finding 1 — the cost metric is wrong
 
+![Charging training reprices one detector by 193x](figures/fig1-cost-reaccounting.png)
+
+*Hollow marks are inference-only cost, as commonly reported; filled marks add the
+models a detector forces you to train. Six of seven detectors do not move. One
+does, by 193x, and it is the only one that ranked first on accuracy.*
+
 Inference-only cost prices a 5-member ensemble and its own cost-matched control
 **identically at 5.0**. One needs five trained models; the other needs one.
 
@@ -82,6 +88,11 @@ column does not rescue the ensemble at any deployment scale.
 
 ## 3. Finding 2 — cost does not buy accuracy
 
+![Every seed, not a mean with an error bar](figures/fig3-seed-stability.png)
+
+*Each dot is one seed's score at the paired reference cell. The ranking is what
+replicates, so every seed is plotted rather than a mean with an error bar.*
+
 Paired at a pre-registered reference cell: the densest cell at k=5, chosen by
 comparable-pair count, which is a function of the labels alone and cannot favour
 any detector. `auroc_ci_low` is the 95% lower bound, so a detector cannot win a
@@ -114,6 +125,12 @@ Everything else is 1.0–2.1×. The *winning* detector on walker/walk has lift 1
 near-worthless operationally despite a passing gate.
 
 ## 4. Finding 3 — step-normalisation defeats the time confound
+
+![On the diagonal, time explains nothing](figures/fig2-time-confound.png)
+
+*One panel per detector, one point per task. On the identity line, time explained
+nothing; below it, time explained that fraction of the reported association;
+orange marks a point whose correlation changed sign once time was controlled.*
 
 Correlation with rollout error is commonly reported **pooled** over every
 (rollout, step) pair. Divergence grows with the rollout step and so does nearly
@@ -220,7 +237,7 @@ Every run persists `traces.npz`, so any change to a metric, threshold or lead ti
 is a CPU rescore rather than a new GPU job.
 
 ```bash
-pip install -e ".[dev]"
+pip install -e ".[dev]"                      # add [figures] for matplotlib
 python -m pytest -m "not gpu and not dmc"        # 446 tests, no GPU
 
 python scripts/rescore.py <run_dir>              # replay a full sweep in seconds
@@ -228,7 +245,13 @@ python scripts/compare_detectors.py <run_dirs>   # §3, paired + replication tab
 python scripts/confound_check.py <run_dirs>      # §4, pooled vs step-controlled
 python scripts/diagnose_divergence.py <run_dirs> # why a detector works, or does not
 python scripts/mechanism_test.py <run_dirs>      # §5, the pre-registered test
+python scripts/make_figures.py <run_dirs>        # the figures above
 ```
+
+`make_figures.py` reads every number from `results.json` or recomputes it from
+`traces.npz` — no figure hardcodes a result, and the cost figure's headline ratio
+is computed into its own title. `--only confound` recomputes correlations from
+traces and wants a compute node.
 
 A GPU is needed only to change the models, the rollouts, or one of the two
 disagreement detectors that must roll models forward.
