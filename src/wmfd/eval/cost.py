@@ -42,6 +42,10 @@ _SINGLE_MODEL_DETECTORS = frozenset(
         # Sophisticated but single-model: it calibrates against stored latents
         # rather than training more members, so it carries no training premium.
         "conformal_latent",
+        # An oracle, not a deployable detector -- it is fitted on the labels it
+        # predicts. Listed so cost lookups do not raise; its number is a
+        # measurement budget, not a price. See detectors/learned.py.
+        "learned_ceiling",
     }
 )
 
@@ -194,6 +198,7 @@ def declared_inference_cost(detector: str, *, members: int) -> float:
     would silently misprice any run with a different ensemble size.
     """
     from wmfd.detectors.conformal import ConformalLatentDetector
+    from wmfd.detectors.learned import LearnedCeilingDetector
     from wmfd.detectors.trivial import (
         LatentDriftDetector,
         MotionEnergyDetector,
@@ -212,6 +217,7 @@ def declared_inference_cost(detector: str, *, members: int) -> float:
             LatentDriftDetector,
             ReconstructionErrorDetector,
             ConformalLatentDetector,
+            LearnedCeilingDetector,
         )
     }
     if detector not in declared:

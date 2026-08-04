@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 
 from wmfd.detectors.conformal import ConformalLatentDetector
+from wmfd.detectors.learned import LearnedCeilingDetector
 from wmfd.detectors.precomputed import PrecomputedDetector
 from wmfd.detectors.trivial import (
     LatentDriftDetector,
@@ -86,6 +87,10 @@ def main() -> int:
         # calibrates against the whole trace set, which is why it takes the
         # traces at construction rather than scoring one in isolation.
         ConformalLatentDetector(traces),
+        # An upper bound rather than a proposal: fitted on the labels, so it
+        # measures how much signal these features contain at all. Cross-fitted
+        # by rollout, and flagged is_oracle so it is never read as a method.
+        LearnedCeilingDetector(traces),
     ]
     for name, scores in loaded.precomputed_scores.items():
         # Both disagreement detectors cost one forward pass per rollout, and the
