@@ -14,9 +14,10 @@ requires a large model.**
    simulator supplies them for nothing.
 2. **Cost accounting that ignores training understates an ensemble by 193×**, which
    reverses the only task where ensembles appeared to win.
-3. **Cheap detectors win 3 of 4 tasks** — and on two of them the winner is a *cheap
-   sophisticated* detector, so the story is not "simple beats clever" but "cost does
-   not buy accuracy."
+3. **Among the published-style detectors, cheap ones win 3 of the 4 core tasks** — and
+   on two of them the winner is a *cheap sophisticated* detector, so the story is not
+   "simple beats clever" but "cost does not buy accuracy." (Stated over the 4 tasks
+   with 3-seed replication; §2 covers all 10 at n=1.)
 4. **Step-normalise an uncertainty signal and the time confound cannot reach it.**
    Detectors that don't can lose up to 91% of their apparent association, and 4 of
    50 detector-task pairs point the *wrong direction* until time is controlled.
@@ -37,7 +38,7 @@ here and not in LLM hallucination work.
 |---|---|
 | environments | DeepMind Control (10 tasks), ViZDoom (3 scenarios, 64×64 RGB) |
 | architecture | RSSM (DreamerV3-style), state-space and pixel variants |
-| detectors | 5 trivial, 2 sophisticated, 1 cost-matched control, 1 supervised ceiling |
+| detectors | 5 trivial, 2 sophisticated, 1 cost-matched control, 1 supervised, 1 oracle reference |
 | seeds | 3 on the core 4 DMC tasks; 1 on the remaining 6 and on ViZDoom |
 | labels | dimension-normalised L2 on privileged state (DMC); 1 − SSIM (pixels) |
 | metrics | lead-time AUROC with 95% CI, AUPRC vs base rate, attributable cost |
@@ -45,7 +46,8 @@ here and not in LLM hallucination work.
 **Detectors.** `step_index` (the rollout clock alone — the designed null),
 `motion_energy`, `latent_drift`, `reconstruction_error`, `conformal_latent`,
 `ensemble_disagreement` (5 members), `sampled_disagreement` (one model rolled 5
-times under different noise — the cost-matched control).
+times under different noise — the cost-matched control), `supervised_lead` (§2), and
+`learned_ceiling` (an oracle reference, excluded from all rankings).
 
 Mapped onto the taxonomy of arXiv 2606.27326: `reconstruction_error` is its `u_r`
 (tokenizer round-trip residual) and `sampled_disagreement` is its `u_s` (inter-seed
