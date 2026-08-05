@@ -1,13 +1,16 @@
-# Your world-model uncertainty metric might be measuring the clock
+# The world-model field is throwing away free labels
 
 Eight methods for detecting when a world model's imagined rollout has gone wrong
 appeared in about six months of 2026. Every one was evaluated on its own setup. None
 was compared against another.
 
-I built the comparison. Four things came out of it that I did not expect, and two
-hypotheses of mine died on the way. The shortest version: **the field declines
-labels its own simulators hand out for free, and taking them beats every published
-signal on every task I tested, at the cheapest cost tier.**
+I built the comparison. The headline: **every one of those methods is unsupervised,
+and a simulator hands you divergence labels for free. Taking them beats the best
+published-style detector on 10 of 10 tasks — median +0.111 AUROC — including beating
+a 5-model ensemble at 1/96,500th its cost.**
+
+Three more findings below, two of them measurement errors the field is making. Two
+hypotheses of my own died on the way; those are here too.
 
 Everything below is reproducible from traces on disk in seconds, on a laptop:
 [github.com/shivnarainms22/WModel](https://github.com/shivnarainms22/WModel).
@@ -32,7 +35,51 @@ labels. The instrument is objective and it's sitting unused.
 So: 10 DeepMind Control tasks, 3 ViZDoom scenarios, 9 detectors, 3 seeds on the core
 tasks, ~1000 paired rollouts each.
 
-## 1. The cost metric everyone reports understates ensembles by 193×
+## 1. Take the free labels, and a 0.01-cost detector beats everything
+
+Every one of the eight methods is unsupervised. The flagship paper says why: staying
+label-free *"avoids the overhead of annotating divergence ground-truth across 210
+tasks and 427 hours of video."*
+
+**In a simulator setting there is no annotation.** That's the point above — the
+labels fall out of stepping the sim.
+
+So I took them. Gradient boosting on the features the cheap detectors already read,
+trained to predict divergence five steps ahead, cross-fitted over rollouts so nothing
+is ever scored by a model that saw it.
+
+| task | previous best | | supervised | gain |
+|---|---|---|---|---|
+| cartpole/balance | reconstruction error | 0.766 | **0.935** | **+0.168** |
+| cartpole/swingup | conformal latent | 0.795 | **0.956** | **+0.161** |
+| acrobot/swingup | reconstruction error | 0.744 | **0.884** | **+0.140** |
+| pendulum/swingup | latent drift | 0.750 | **0.881** | **+0.131** |
+| cheetah/run | conformal latent | 0.626 | **0.746** | **+0.120** |
+| ball in cup/catch | conformal latent | 0.558 | **0.660** | **+0.103** |
+| reacher/easy | latent drift | 0.627 | **0.723** | **+0.096** |
+| finger/spin | **ensemble** (5 models) | 0.675 | **0.711** | +0.036 |
+| walker/walk | **ensemble** (5 models) | 0.538 | **0.554** | +0.016 |
+| hopper/hop | **ensemble** (5 models) | 0.567 | **0.582** | +0.015 |
+
+**10 of 10 tasks. Median +0.111 AUROC.**
+
+And read the last three rows against §2: those are the tasks where a five-member
+ensemble was the best thing available. A gradient-boosted tree beats it on all three
+— at **1/96,500th the attributable cost**.
+
+The honest costs, because there are two:
+
+- **It needs a simulator** to generate offline training labels. The unsupervised
+  methods work on any world model. That's a real restriction — and it is satisfied in
+  exactly the setting all eight papers evaluate on.
+- **It's trained and evaluated at one lead time** (5 steps). A deployed detector has
+  to pick a horizon too, so this isn't an unfair advantage, but it does mean one model
+  per horizon.
+
+What it is *not* is a compute story. 500 forward-pass equivalents against the
+ensemble's 48,250,000.
+
+## 2. The cost metric everyone reports understates ensembles by 193×
 
 Ensemble disagreement — train N models, measure how much they disagree about the
 future — is the most-cited signal in this space. Its cost is reported as inference
@@ -63,7 +110,7 @@ Training is one-off and inference recurs, so the ratio isn't constant. The cross
 rollouts**. This evaluation used 1,000. Above the crossover the premium falls to 5×,
 still for 0.018 AUROC on one task of four.
 
-## 2. Reporting each detector's best threshold is not a comparison
+## 3. Reporting each detector's best threshold is not a comparison
 
 Ensemble disagreement scores **0.7984** at its own best operating point and **0.5204**
 at a paired point chosen without reference to any detector's score — on the same task,
@@ -80,7 +127,7 @@ And AUROC flatters a rare-positive problem. Best lift anywhere is 3.3×. The *wi
 detector on walker/walk has lift 1.2× — operationally near-worthless despite clearing
 a passing gate.
 
-## 3. Step-normalise your signal, or time will eat it
+## 4. Step-normalise your signal, or time will eat it
 
 The standard way to validate an uncertainty signal is to correlate it with realised
 rollout error, pooled over every (rollout, step) pair. The flagship paper reports
@@ -107,50 +154,6 @@ score exists.
 
 That's not luck, it's design, and it's the takeaway: **step-normalise the signal and
 the confound cannot reach it.**
-
-## 4. Take the free labels and a 0.01-cost detector beats everything
-
-Every one of the eight methods is unsupervised. The flagship paper says why: staying
-label-free *"avoids the overhead of annotating divergence ground-truth across 210
-tasks and 427 hours of video."*
-
-**In a simulator setting there is no annotation.** That's the whole point of §0 — the
-labels fall out of stepping the sim.
-
-So I took them. Gradient boosting on the features the cheap detectors already read,
-trained to predict divergence five steps ahead, cross-fitted over rollouts so nothing
-is ever scored by a model that saw it.
-
-| task | previous best | | supervised | gain |
-|---|---|---|---|---|
-| cartpole/balance | reconstruction error | 0.766 | **0.935** | **+0.168** |
-| cartpole/swingup | conformal latent | 0.795 | **0.956** | **+0.161** |
-| acrobot/swingup | reconstruction error | 0.744 | **0.884** | **+0.140** |
-| pendulum/swingup | latent drift | 0.750 | **0.881** | **+0.131** |
-| cheetah/run | conformal latent | 0.626 | **0.746** | **+0.120** |
-| ball in cup/catch | conformal latent | 0.558 | **0.660** | **+0.103** |
-| reacher/easy | latent drift | 0.627 | **0.723** | **+0.096** |
-| finger/spin | **ensemble** (5 models) | 0.675 | **0.711** | +0.036 |
-| walker/walk | **ensemble** (5 models) | 0.538 | **0.554** | +0.016 |
-| hopper/hop | **ensemble** (5 models) | 0.567 | **0.582** | +0.015 |
-
-**10 of 10 tasks. Median +0.111 AUROC.**
-
-And read the last three rows against §1: those are the tasks where a five-member
-ensemble was the best thing available. A gradient-boosted tree beats it on all three
-— at **1/96,500th the attributable cost**.
-
-The honest costs, because there are two:
-
-- **It needs a simulator** to generate offline training labels. The unsupervised
-  methods work on any world model. That's a real restriction — and it is satisfied in
-  exactly the setting all eight papers evaluate on.
-- **It's trained and evaluated at one lead time** (5 steps). A deployed detector has
-  to pick a horizon too, so this isn't an unfair advantage, but it does mean one model
-  per horizon.
-
-What it is *not* is a compute story. 500 forward-pass equivalents against the
-ensemble's 48,250,000.
 
 ## What I got wrong
 
