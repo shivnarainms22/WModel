@@ -51,10 +51,23 @@ Two findings that only appeared because the harness was built to look for them:
   winning detector on walker/walk has lift 1.2×, near-worthless operationally
   despite a passing gate.
 
-A follow-up hypothesis — that across-rollout dispersion predicts detector efficacy
-— **failed** its out-of-distribution test on ViZDoom. Its pre-registered statistic
-passed while both of its predictions failed; the correlation turned out to be
-between-group rather than causal. Reported as a failure.
+Two further findings, across all 10 DMC tasks:
+
+- **Step-normalise your signal or time will eat it.** Pooled correlation with rollout
+  error — the standard validation — lost ≥40% of its value under step control in 8 of
+  50 detector-task pairs, worst 91%, with **4 sign flips**. On one task a signal with
+  *zero* information about which rollout diverges reaches |ρ| = 0.51. The one detector
+  that calibrates per step by construction was untouched: 0 severe, 0 flips.
+- **The field declines free labels for a reason that doesn't apply.** Published methods
+  stay unsupervised to avoid annotation cost, but a simulator supplies divergence
+  labels for nothing. Training on them beats the best deployable detector on **8 of 10
+  tasks** (median +0.053, up to +0.143), and the gain concentrates where detection
+  already works (rank correlation +0.83).
+
+And a hypothesis that **failed**: across-rollout dispersion predicting detector
+efficacy passed its pre-registered threshold (+0.75 against ≥0.7) and still should not
+be believed — the correlation is between-group rather than causal, and both of its
+predictions failed. Reported as a failure.
 
 ## Design commitments
 
@@ -99,7 +112,7 @@ Metric definitions live in NumPy. Torch is plumbing.
 
 ```bash
 pip install -e ".[dev]"
-python -m pytest -m "not gpu and not dmc"     # 446 tests, no GPU required
+python -m pytest -m "not gpu and not dmc"     # 473 tests, no GPU required
 ```
 
 `dm_control` will not install on Windows (`labmaze` needs a C toolchain), so DMC
@@ -114,7 +127,10 @@ threshold or a lead time is a CPU rescore, not a new GPU job**:
 ```bash
 python scripts/rescore.py <run_dir>              # replays a whole sweep in seconds
 python scripts/compare_detectors.py <run_dirs>   # paired comparison + replication table
+python scripts/headroom.py <run_dirs>            # how much signal nobody is extracting
+python scripts/confound_check.py <run_dirs>      # pooled vs step-controlled correlation
 python scripts/diagnose_divergence.py <run_dirs> # why a detector works, or does not
+python scripts/make_figures.py <run_dirs>        # the figures in POST.md
 ```
 
 Only a change to the models, the rollouts, or a detector that must roll models
@@ -136,13 +152,14 @@ SLURM submission for both arms is in `scripts/submit_hpc.sh` and
 
 | axis | covered |
 |---|---|
-| environments | DeepMind Control (4 tasks), ViZDoom (3 scenarios) |
+| environments | DeepMind Control (**10 tasks**), ViZDoom (3 scenarios, 64×64 pixels) |
 | architectures | RSSM (state-space and pixel) |
-| detectors | 5 trivial, 2 sophisticated, 1 cost-matched control |
-| metrics | AUROC, AUPRC vs base rate, attributable cost incl. training |
-| seeds | 3 on DMC, 1 on ViZDoom |
+| detectors | 5 trivial, 2 sophisticated, 1 cost-matched control, 1 supervised, 1 oracle reference |
+| metrics | AUROC, AUPRC vs base rate, attributable cost incl. training, step-controlled correlation |
+| seeds | 3 on the 4 core DMC tasks; 1 on the other 6 and on ViZDoom |
 
-Not yet covered: MC-dropout, Δ-JEPA and learned-classifier detectors; a second
-architecture; ECE (implemented but unwired — detector scores are unbounded and the
-score-to-probability mapping is an open choice); `action_entropy`, which is blocked
-because rollouts use random actions and there is no policy to measure.
+Not yet covered: MC-dropout and Δ-JEPA detectors; a second architecture; ECE
+(implemented but unwired — detector scores are unbounded and the score-to-probability
+mapping is an open choice); `action_entropy`, blocked because rollouts use random
+actions and there is no policy to measure; and the playable artifact from the design
+doc, which is a deliberate scope cut rather than an oversight.
