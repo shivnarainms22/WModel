@@ -42,6 +42,13 @@ ENSEMBLE_COST_PER_MEMBER = 1.0
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--quiet",
+        action="store_true",
+        help="suppress the ~280-row sweep table. Files are still written and the "
+        "gate verdict still printed -- rescoring ten runs otherwise dumps thousands "
+        "of rows into a terminal for a summary that scripts/headroom.py prints in ten.",
+    )
     parser.add_argument("run_dir", type=Path, help="directory holding traces.npz")
     parser.add_argument("--gate-auroc", type=float, default=0.65)
     parser.add_argument("--gate-detector", default="ensemble_disagreement")
@@ -71,11 +78,13 @@ def main() -> int:
 
     loaded = load_traces(traces_path)
     traces = loaded.traces
-    print(f"loaded {len(traces)} traces from {traces_path}")
-    if loaded.metadata:
-        print("provenance: " + json.dumps(loaded.metadata, sort_keys=True))
-    else:
-        print("provenance: none recorded")
+    if not args.quiet:
+        print(f"loaded {len(traces)} traces from {traces_path}")
+    if not args.quiet:
+        if loaded.metadata:
+            print("provenance: " + json.dumps(loaded.metadata, sort_keys=True))
+        else:
+            print("provenance: none recorded")
 
     detectors: list = [
         StepIndexDetector(),
@@ -106,13 +115,16 @@ def main() -> int:
             PrecomputedDetector(name, ENSEMBLE_COST_PER_MEMBER * members, traces, scores)
         )
 
-    print("\n" + describe_divergence(traces))
+    if not args.quiet:
+        print("\n" + describe_divergence(traces))
     taus = args.taus if args.taus else derive_taus(traces)
-    print("tau sweep: " + ", ".join(f"{t:.4f}" for t in taus))
+    if not args.quiet:
+        print("tau sweep: " + ", ".join(f"{t:.4f}" for t in taus))
 
     results = evaluate_detectors(traces, detectors, taus=taus, lead_times=LEAD_TIMES, persistence=2)
     table = format_results(results)
-    print("\n" + table)
+    if not args.quiet:
+        print("\n" + table)
 
     out = args.out or args.run_dir
     out.mkdir(parents=True, exist_ok=True)
