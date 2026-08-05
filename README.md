@@ -159,7 +159,7 @@ SLURM submission for both arms is in `scripts/submit_hpc.sh` and
 |---|---|
 | environments | DeepMind Control (**10 tasks**), ViZDoom (3 scenarios, 64×64 pixels) |
 | architectures | RSSM (state-space and pixel) |
-| detectors | 5 trivial, 2 sophisticated, 1 cost-matched control, 1 supervised, 1 oracle reference |
+| detectors | 4 trivial, 2 sophisticated, 1 cost-matched control, 1 supervised, 1 oracle reference (9 total) |
 | metrics | AUROC, AUPRC vs base rate, attributable cost incl. training, step-controlled correlation |
 | seeds | 3 on the 4 core DMC tasks; 1 on the other 6 and on ViZDoom |
 

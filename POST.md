@@ -142,8 +142,9 @@ I measured how much. My prediction — that the confound was large and general �
 
 Across 10 tasks and 6 detectors: **8 of 50 detector-task pairs lost ≥40% of their
 apparent association**, worst 91%, and **4 pairs changed sign** once time was
-controlled. On one task, a signal containing *zero information about which rollout
-diverges* reaches |ρ| = 0.51.
+controlled. On one task a signal containing *zero information about which rollout
+diverges* reaches |ρ| = 0.51 — outranking **four of the six** real detectors on that
+same metric.
 
 One detector was untouched: 0 severe cases, 0 sign flips, worst case 0%. It's the one
 that **calibrates per step by construction** — it asks how extreme this latent is

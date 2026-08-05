@@ -38,7 +38,7 @@ here and not in LLM hallucination work.
 |---|---|
 | environments | DeepMind Control (10 tasks), ViZDoom (3 scenarios, 64×64 RGB) |
 | architecture | RSSM (DreamerV3-style), state-space and pixel variants |
-| detectors | 5 trivial, 2 sophisticated, 1 cost-matched control, 1 supervised, 1 oracle reference |
+| detectors | 4 trivial, 2 sophisticated, 1 cost-matched control, 1 supervised, 1 oracle reference (9 total) |
 | seeds | 3 on the core 4 DMC tasks; 1 on the remaining 6 and on ViZDoom |
 | labels | dimension-normalised L2 on privileged state (DMC); 1 − SSIM (pixels) |
 | metrics | lead-time AUROC with 95% CI, AUPRC vs base rate, attributable cost |
@@ -267,7 +267,9 @@ controlled. `sampled_disagreement`, the `u_s` analogue, is worst on both counts,
 consistent with it also being the weakest performer.
 
 **Calibration.** `step_index` contains no information about *which* rollout
-diverges, by construction. Its pooled |ρ| reaches **0.5136** on cheetah/run
+diverges, by construction. Its pooled |ρ| reaches **0.5136** on cheetah/run — where it
+outranks **four of the six** real detectors on that same pooled metric (only the two
+disagreement detectors, at 0.62 and 0.56, come above it)
 (median 0.0768 across tasks). On that task any pooled correlation below ~0.5 is
 indistinguishable from reporting the step number.
 
@@ -352,7 +354,7 @@ is a CPU rescore rather than a new GPU job.
 
 ```bash
 pip install -e ".[dev]"                      # add [figures] for matplotlib
-python -m pytest -m "not gpu and not dmc"        # 446 tests, no GPU
+python -m pytest -m "not gpu and not dmc"        # 473 tests, no GPU
 
 python scripts/rescore.py <run_dir>              # replay a full sweep in seconds
 python scripts/compare_detectors.py <run_dirs>   # §2 and §4, paired + replication
