@@ -6,6 +6,10 @@ venv/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+# CLAUDE.md is local-only by standing instruction: it holds working notes and
+# cluster lore, not project documentation, and is never published.
+/CLAUDE.md
+
 # "Never publish docs to GitHub" is the policy; `docs/` holds the design spec and
 # implementation plans and stays local. Listed here rather than left to the global
 # gitignore (~/.config/git/ignore): that config exists on the dev laptop and NOT on
