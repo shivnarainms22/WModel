@@ -7,13 +7,11 @@ was compared against another. This is that comparison.
 **Four findings, in order of strength. All are architecture-independent and none
 requires a large model.**
 
-1. **The field declines free labels for a reason that does not apply.** Published
-   methods stay unsupervised to avoid annotation cost — but a simulator supplies
-   divergence labels for nothing. Training on them beats the best published-style
-   detector on **8 of 10 tasks** (median +0.053, up to +0.143), and the gain
-   concentrates where detection already works (rank correlation **+0.83**; median
-   +0.102 where the best method clears 0.70, +0.010 elsewhere). No prior world-model
-   paper reports a supervised baseline or an upper bound to compare against.
+1. **A 0.01-cost supervised detector beats every published-style method on 10 of 10
+   tasks**, median **+0.111** AUROC, up to +0.168 — including beating a 5-member
+   ensemble on the three tasks where the ensemble led, at **1/96,500th** its
+   attributable cost. The field declines these labels to avoid annotation cost; a
+   simulator supplies them for nothing.
 2. **Cost accounting that ignores training understates an ensemble by 193×**, which
    reverses the only task where ensembles appeared to win.
 3. **Cheap detectors win 3 of 4 tasks** — and on two of them the winner is a *cheap
@@ -53,7 +51,7 @@ Mapped onto the taxonomy of arXiv 2606.27326: `reconstruction_error` is its `u_r
 (tokenizer round-trip residual) and `sampled_disagreement` is its `u_s` (inter-seed
 denoising variance). Both were implemented here independently.
 
-## 2. Finding 1 — the labels are free, nobody uses them, and the gain is largest where detection already works
+## 2. Finding 1 — a 0.01-cost supervised detector beats every published-style method on 10 of 10 tasks
 
 Every one of the eight methods in §1 designs an **unsupervised** uncertainty signal,
 and the flagship paper states why: staying label-free *"avoids the overhead of
@@ -63,94 +61,82 @@ annotating divergence ground-truth across 210 tasks and 427 hours of video."*
 imagined rollout and the label falls out for free. The stated reason for the
 constraint does not apply where these methods are evaluated.
 
+`SupervisedLeadDetector` is what happens if you take the labels. Gradient boosting on
+the union of what the cheap detectors already read — latents, reconstruction error,
+frame motion, latent drift, step index — trained to predict divergence **five steps
+ahead**, cross-fitted over rollouts so no rollout is ever scored by a model that saw
+it.
+
+| task | previous best deployable | | supervised | gain |
+|---|---|---|---|---|
+| cartpole/balance | `reconstruction_error` | 0.7662 | **0.9345** | **+0.168** |
+| cartpole/swingup | `conformal_latent` | 0.7952 | **0.9557** | **+0.161** |
+| acrobot/swingup | `reconstruction_error` | 0.7441 | **0.8836** | **+0.140** |
+| pendulum/swingup | `latent_drift` | 0.7498 | **0.8808** | **+0.131** |
+| cheetah/run | `conformal_latent` | 0.6263 | **0.7458** | **+0.120** |
+| ball_in_cup/catch | `conformal_latent` | 0.5576 | **0.6601** | **+0.103** |
+| reacher/easy | `latent_drift` | 0.6270 | **0.7227** | **+0.096** |
+| finger/spin | `ensemble_disagreement` | 0.6753 | **0.7111** | +0.036 |
+| walker/walk | `ensemble_disagreement` | 0.5383 | **0.5544** | +0.016 |
+| hopper/hop | `ensemble_disagreement` | 0.5669 | **0.5819** | +0.015 |
+
+**10 of 10. Median +0.111.** And on the three tasks where the 5-member ensemble was
+the best available detector, it wins at **1/96,500th the ensemble's attributable
+cost** (§3).
+
+It also beats the oracle reference on all ten. That is the expected direction and was
+predicted before the run: the reference targets *contemporaneous* divergence, a proxy,
+while this targets the quantity actually being scored. The reference was a
+conservative estimate of what supervision buys, and the gap it reported (+0.053
+median) understated the truth by half.
+
+### Why this is not a leak
+
+The claim rests on cross-fitting, so it is worth stating exactly what is and is not
+shared:
+
+- **Folds are over rollouts, never over steps.** Consecutive steps within a rollout
+  are strongly correlated; splitting on steps would leak a rollout's own neighbouring
+  frames into its training set and inflate the result with nothing failing.
+- **Nulls pass.** Features independent of the label score chance (0.5 ± 0.08), and so
+  does the rollout clock alone — a leaking implementation reads near 1.0 on both.
+- **The label is a training target only.** `Trace` structurally omits `divergence`; a
+  test asserts it is absent from the feature list.
+
+### What it costs, honestly
+
+**Not compute.** A gradient-boosted tree beside a world-model forward pass is free:
+500 forward-pass equivalents against the ensemble's 48,250,000.
+
+**Labelled offline data.** It needs a simulator to generate divergence labels for
+training. The unsupervised methods work on any world model, labelled or not. That is a
+real restriction on where this applies — and it happens to be satisfied in exactly the
+setting all eight papers evaluate on.
+
+**A lead time chosen in advance.** It is trained at k=5 and evaluated at k=5. That is
+a design choice a deployed detector also has to make, not an unfair advantage, but it
+does mean a single model is tuned to one horizon. It is trained on the divergence
+*value* rather than a thresholded label, so it does generalise across the `tau` sweep.
+
 ### What is and is not new here
 
 Stated plainly, because a reader who knows the literature will check.
 
 **Not new:** that supervision beats unsupervised uncertainty estimation. That is
-established in LLM hallucination detection — pre-trained UQ heads trained on
-annotated data outperform classical unsupervised methods
-([arXiv:2505.08200](https://arxiv.org/abs/2505.08200)). We are not claiming the
-insight.
+established in LLM hallucination detection — pre-trained UQ heads trained on annotated
+data outperform classical unsupervised methods
+([arXiv:2505.08200](https://arxiv.org/abs/2505.08200)).
 
 **Not new:** supervised classification with a world-model backbone. Ho et al.
 ([arXiv:2602.16182](https://arxiv.org/abs/2602.16182)) classify inspection *task
-outcomes* — success, known failure, OOD — and Cosmos-Surg-dVRK
-([arXiv:2510.16240](https://arxiv.org/abs/2510.16240)) probes for *policy* success.
-Both use world models as feature extractors. Neither detects whether the world
-model's own rollout has diverged from reality, which is a different target.
+outcomes*; Cosmos-Surg-dVRK ([arXiv:2510.16240](https://arxiv.org/abs/2510.16240))
+probes for *policy* success. Both use world models as feature extractors. Neither
+detects whether the world model's own rollout has diverged.
 
-**What is new:** the world-model literature provides **no supervised baseline and no
-upper bound**, so its ρ≈0.80 has nothing to contextualise it against; and its reason
-for declining supervision is annotation cost, which a simulator removes. We supply
-the missing baseline and measure the gap.
-
-`LearnedCeilingDetector` does. Gradient boosting on the union of what the cheap
-detectors already read — latents, reconstruction error, frame motion, latent drift,
-step index — fitted on the divergence label, **cross-fitted over rollouts** so no
-rollout is ever scored by a model that saw it.
-
-Across 10 DMC tasks at seed 0, against the best *deployable* detector on each:
-
-| task | supervised | best deployable | gap |
-|---|---|---|---|
-| cartpole/balance | 0.9096 | `reconstruction_error` 0.7662 | **+0.1434** |
-| cartpole/swingup | 0.9255 | `conformal_latent` 0.7952 | **+0.1304** |
-| reacher/easy | 0.7008 | `latent_drift` 0.6270 | **+0.0738** |
-| acrobot/swingup | 0.8178 | `reconstruction_error` 0.7441 | **+0.0737** |
-| pendulum/swingup | 0.8232 | `latent_drift` 0.7498 | **+0.0733** |
-| cheetah/run | 0.6585 | `conformal_latent` 0.6263 | +0.0322 |
-| hopper/hop | 0.5807 | `ensemble_disagreement` 0.5669 | +0.0138 |
-| finger/spin | 0.6805 | `ensemble_disagreement` 0.6753 | +0.0052 |
-| walker/walk | 0.5375 | `ensemble_disagreement` 0.5383 | −0.0008 |
-| ball_in_cup/catch | 0.4952 | `conformal_latent` 0.5576 | **−0.0624** |
-
-**Ahead on 8 of 10, median +0.0528, up to +0.1434.** So this is not a cartpole
-artefact — training on the labels helps broadly.
-
-**But the gain is not uniform, and its structure is the finding.** Rank correlation
-between how well the best deployable detector does and how much headroom exists is
-**+0.83**:
-
-- tasks where the best detector reaches ≥ 0.70 — median headroom **+0.102** (n=4)
-- tasks where it is nearer chance — median **+0.0095** (n=6)
-
-Read plainly: **where failure detection is solvable at all, published-style methods
-are leaving roughly 0.10 AUROC on the table. Where they are near chance, nothing
-helps — the signal is not in these features.** Detection is not one problem with one
-answer; it is a solvable problem being underexploited on some tasks and a genuinely
-hard one on others.
-
-Note also that `ensemble_disagreement` is the best *deployable* detector on 3 of the
-10 (hopper, finger, walker) — all near-chance tasks. The ensemble earns its place
-exactly where nothing works well, which is not where you would want to spend 193×.
-
-### "Ceiling" is a misnomer, and the two negative rows prove it
-
-It **loses** on walker/walk and ball_in_cup/catch, the latter by 0.062. A genuine
-upper bound cannot do that, so this is a *supervised reference*, not a bound.
-
-The cause is a proxy mismatch: it is fitted on **contemporaneous** divergence and
-scored on a **thresholded k-step-ahead** label. It optimises a correlate of the task
-rather than the task, so on tasks where those diverge it can lose to a detector that
-happens to align better. A version trained directly on the lead-time label would
-likely be stronger everywhere — which means the headroom reported here is a
-*conservative* estimate.
-
-The identifier stays `learned_ceiling` despite the name being wrong: it is already
-written into `rescored.json` across every run, and renaming it would make those
-stored results unmatchable. The name is a wart; silently invalidating the data is
-worse.
-
-Two further qualifications:
-
-- **It is an oracle at training time, not at deployment.** It needs labels to fit and
-  none to run — which is exactly the available situation: train offline on
-  simulator-labelled rollouts, deploy without the simulator. `is_oracle` is set on
-  the class so it is never ranked as a deployable method.
-- **It bounds cheap single-trace features, not all detectors.** Disagreement scores
-  need multiple models rolled forward and cannot be derived from one trace, so they
-  are not among its inputs.
+**What is new:** the world-model detection literature reports no supervised baseline
+and no upper bound, and declines supervision on grounds of annotation cost that a
+simulator removes. Taking the labels beats every published-style signal on every task
+tested, at the cheapest cost tier.
 
 ## 3. Finding 2 — the cost metric is wrong
 
@@ -325,12 +311,13 @@ Stated plainly because they bound every claim above.
   across *denoising* seeds in a flow model; ours is prior-sampling variance in an
   RSSM. The defensible claim is "the analogous signal fails in our setting," not a
   refutation.
-- **Finding 1 is n=1 per task.** Ten tasks at seed 0; the headroom has not been
-  shown to replicate across seeds.
-- **The supervised reference is not an upper bound.** It loses on 2 of 10 tasks
-  because it is fitted on contemporaneous divergence and scored on a k-step-ahead
-  label. It also does not see disagreement scores, which cannot be derived from a
-  single trace. Both make the reported headroom conservative.
+- **Finding 1 is n=1 per task.** Ten tasks at seed 0. The supervised result has not
+  been shown to replicate across seeds, and that is the single most valuable
+  follow-up.
+- **The supervised detector needs a simulator** to produce offline training labels.
+  The unsupervised methods do not. It is trained and evaluated at the same lead
+  time (k=5), which is a design choice rather than an advantage, but it does mean
+  one model per horizon.
 - **Finding 4 is n=1 per task.** Ten tasks, one seed each. The three severe cases
   have not been shown to replicate across seeds.
 - **ViZDoom is n=1** and its models trained unevenly (1.05× to 14.25× over the

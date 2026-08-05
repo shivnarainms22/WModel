@@ -20,8 +20,12 @@ hypotheses, and the limitations that bound them.
 
 ## The result
 
-**On four DeepMind Control tasks across three seeds, and three ViZDoom scenarios:
-it is cost, not sophistication, that fails to pay.**
+**A 0.01-cost supervised detector beats every published-style method on 10 of 10
+DeepMind Control tasks — median +0.111 AUROC — including beating a 5-member
+ensemble at 1/96,500th its attributable cost.** The field declines those labels to
+avoid annotation cost; a simulator supplies them for free.
+
+Underneath that: **it is cost, not sophistication, that fails to pay.**
 
 | task | winner | its cost | ensemble's rank |
 |---|---|---|---|

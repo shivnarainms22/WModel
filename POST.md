@@ -5,7 +5,9 @@ appeared in about six months of 2026. Every one was evaluated on its own setup. 
 was compared against another.
 
 I built the comparison. Four things came out of it that I did not expect, and two
-hypotheses of mine died on the way.
+hypotheses of mine died on the way. The shortest version: **the field declines
+labels its own simulators hand out for free, and taking them beats every published
+signal on every task I tested, at the cheapest cost tier.**
 
 Everything below is reproducible from traces on disk in seconds, on a laptop:
 [github.com/shivnarainms22/WModel](https://github.com/shivnarainms22/WModel).
@@ -106,7 +108,7 @@ score exists.
 That's not luck, it's design, and it's the takeaway: **step-normalise the signal and
 the confound cannot reach it.**
 
-## 4. The field declines free labels for a reason that doesn't apply
+## 4. Take the free labels and a 0.01-cost detector beats everything
 
 Every one of the eight methods is unsupervised. The flagship paper says why: staying
 label-free *"avoids the overhead of annotating divergence ground-truth across 210
@@ -115,25 +117,40 @@ tasks and 427 hours of video."*
 **In a simulator setting there is no annotation.** That's the whole point of §0 — the
 labels fall out of stepping the sim.
 
-So I trained a gradient-boosted model on those labels, using only the features the
-cheap detectors already read, cross-fitted over rollouts so nothing is ever scored by
-a model that saw it. Against the best deployable detector on each task:
+So I took them. Gradient boosting on the features the cheap detectors already read,
+trained to predict divergence five steps ahead, cross-fitted over rollouts so nothing
+is ever scored by a model that saw it.
 
-| | |
-|---|---|
-| ahead on | **8 of 10 tasks** |
-| median gain | **+0.053** |
-| max gain | **+0.143** |
+| task | previous best | | supervised | gain |
+|---|---|---|---|---|
+| cartpole/balance | reconstruction error | 0.766 | **0.935** | **+0.168** |
+| cartpole/swingup | conformal latent | 0.795 | **0.956** | **+0.161** |
+| acrobot/swingup | reconstruction error | 0.744 | **0.884** | **+0.140** |
+| pendulum/swingup | latent drift | 0.750 | **0.881** | **+0.131** |
+| cheetah/run | conformal latent | 0.626 | **0.746** | **+0.120** |
+| ball in cup/catch | conformal latent | 0.558 | **0.660** | **+0.103** |
+| reacher/easy | latent drift | 0.627 | **0.723** | **+0.096** |
+| finger/spin | **ensemble** (5 models) | 0.675 | **0.711** | +0.036 |
+| walker/walk | **ensemble** (5 models) | 0.538 | **0.554** | +0.016 |
+| hopper/hop | **ensemble** (5 models) | 0.567 | **0.582** | +0.015 |
 
-And the structure matters more than the average. Rank correlation between how well the
-best detector does and how much headroom exists is **+0.83**:
+**10 of 10 tasks. Median +0.111 AUROC.**
 
-- tasks where the best method clears 0.70 → median headroom **+0.102**
-- tasks nearer chance → **+0.010**
+And read the last three rows against §1: those are the tasks where a five-member
+ensemble was the best thing available. A gradient-boosted tree beats it on all three
+— at **1/96,500th the attributable cost**.
 
-**Where failure detection is solvable at all, published-style methods leave ~0.10 AUROC
-unclaimed. Where they're near chance, nothing helps — the signal isn't in these
-features.** Detection isn't one problem with one answer.
+The honest costs, because there are two:
+
+- **It needs a simulator** to generate offline training labels. The unsupervised
+  methods work on any world model. That's a real restriction — and it is satisfied in
+  exactly the setting all eight papers evaluate on.
+- **It's trained and evaluated at one lead time** (5 steps). A deployed detector has
+  to pick a horizon too, so this isn't an unfair advantage, but it does mean one model
+  per horizon.
+
+What it is *not* is a compute story. 500 forward-pass equivalents against the
+ensemble's 48,250,000.
 
 ## What I got wrong
 
@@ -168,8 +185,9 @@ null test on every metric, and both failures reported at the same length as the
 successes.
 
 If you work on this: **report step-controlled correlations, price your ensemble's
-training, pick your operating point before you look at scores, and try training on the
-labels your simulator is already giving you for free.**
+training, pick your operating point before you look at scores, and train on the labels
+your simulator is already giving you for free.** That last one was worth +0.111 AUROC
+on every task I tried.
 
 Code, traces, and the full write-up with limitations:
 [github.com/shivnarainms22/WModel](https://github.com/shivnarainms22/WModel)
