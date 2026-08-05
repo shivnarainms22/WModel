@@ -7,11 +7,13 @@ was compared against another. This is that comparison.
 **Four findings, in order of strength. All are architecture-independent and none
 requires a large model.**
 
-1. **The labels are free and nobody uses them.** A model trained on simulator
-   divergence labels, reading only cheap single-trace features, beats the best
-   published-style detector on **8 of 10 tasks** (median +0.053, up to +0.143) — and
-   the gain concentrates where detection already works (rank correlation **+0.83**;
-   median +0.102 on tasks where the best method clears 0.70, +0.010 elsewhere).
+1. **The field declines free labels for a reason that does not apply.** Published
+   methods stay unsupervised to avoid annotation cost — but a simulator supplies
+   divergence labels for nothing. Training on them beats the best published-style
+   detector on **8 of 10 tasks** (median +0.053, up to +0.143), and the gain
+   concentrates where detection already works (rank correlation **+0.83**; median
+   +0.102 where the best method clears 0.70, +0.010 elsewhere). No prior world-model
+   paper reports a supervised baseline or an upper bound to compare against.
 2. **Cost accounting that ignores training understates an ensemble by 193×**, which
    reverses the only task where ensembles appeared to win.
 3. **Cheap detectors win 3 of 4 tasks** — and on two of them the winner is a *cheap
@@ -53,10 +55,35 @@ denoising variance). Both were implemented here independently.
 
 ## 2. Finding 1 — the labels are free, nobody uses them, and the gain is largest where detection already works
 
-Every one of the eight methods in §1 designs an **unsupervised** uncertainty signal.
-But a world model has something an LLM does not: step the simulator alongside the
-imagined rollout and you get an objective divergence label, free, at benchmark time.
-Nobody trains a detector on them.
+Every one of the eight methods in §1 designs an **unsupervised** uncertainty signal,
+and the flagship paper states why: staying label-free *"avoids the overhead of
+annotating divergence ground-truth across 210 tasks and 427 hours of video."*
+
+**In a simulator setting there is no annotation.** Step the simulator alongside the
+imagined rollout and the label falls out for free. The stated reason for the
+constraint does not apply where these methods are evaluated.
+
+### What is and is not new here
+
+Stated plainly, because a reader who knows the literature will check.
+
+**Not new:** that supervision beats unsupervised uncertainty estimation. That is
+established in LLM hallucination detection — pre-trained UQ heads trained on
+annotated data outperform classical unsupervised methods
+([arXiv:2505.08200](https://arxiv.org/abs/2505.08200)). We are not claiming the
+insight.
+
+**Not new:** supervised classification with a world-model backbone. Ho et al.
+([arXiv:2602.16182](https://arxiv.org/abs/2602.16182)) classify inspection *task
+outcomes* — success, known failure, OOD — and Cosmos-Surg-dVRK
+([arXiv:2510.16240](https://arxiv.org/abs/2510.16240)) probes for *policy* success.
+Both use world models as feature extractors. Neither detects whether the world
+model's own rollout has diverged from reality, which is a different target.
+
+**What is new:** the world-model literature provides **no supervised baseline and no
+upper bound**, so its ρ≈0.80 has nothing to contextualise it against; and its reason
+for declining supervision is annotation cost, which a simulator removes. We supply
+the missing baseline and measure the gap.
 
 `LearnedCeilingDetector` does. Gradient boosting on the union of what the cheap
 detectors already read — latents, reconstruction error, frame motion, latent drift,

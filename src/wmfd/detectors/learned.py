@@ -71,19 +71,37 @@ def feature_names(latent_dim: int) -> list[str]:
     ]
 
 
-class LearnedCeilingDetector:
-    """Cross-fitted regressor on the divergence label. An upper bound, not a method."""
+class _CrossFittedRegressor:
+    """Shared machinery: fit on the divergence label, score out of fold.
 
-    name = "learned_ceiling"
-    #: Reads stored quantities and rolls no models, but the number is not a price:
-    #: nothing fitted on its own labels can be deployed. See `is_oracle`.
+    `lead_time` decides what is being learned, and it is the only difference
+    between a measurement and a method. 0 targets divergence at the current step,
+    which is a proxy for the task and cannot be deployed honestly. k > 0 targets
+    divergence k steps ahead, which IS the task the sweep scores.
+    """
+
+    name = "cross_fitted"
     relative_cost = 0.01
-    #: Never rank this beside real detectors as though it were one.
     is_oracle = True
 
-    def __init__(self, calibration: Sequence[Trace], *, n_folds: int = 5) -> None:
+    def __init__(
+        self,
+        calibration: Sequence[Trace],
+        *,
+        n_folds: int = 5,
+        lead_time: int = 0,
+        max_iter: int = 200,
+    ) -> None:
         if n_folds < 2:
             raise ValueError(f"n_folds must be >= 2, got {n_folds}")
+        if lead_time < 0:
+            raise ValueError(f"lead_time must be >= 0, got {lead_time}")
+        horizon = len(calibration[0]) if calibration else 0
+        if lead_time >= horizon:
+            raise ValueError(
+                f"lead_time {lead_time} leaves no labelled steps in a rollout of {horizon}"
+            )
+        self.lead_time = lead_time
         if len(calibration) < n_folds:
             raise ValueError(
                 f"cross-fitting needs at least {n_folds} rollouts, got {len(calibration)}"
@@ -102,10 +120,15 @@ class LearnedCeilingDetector:
         # `Trace` deliberately has no `divergence`, so mypy cannot see it here. That
         # is the protocol doing its job: only this class, which needs the label as a
         # training target, reaches past it -- and only ever as a target.
-        targets = [
+        raw = [
             np.asarray(getattr(t, "divergence"), dtype=float)  # noqa: B009
             for t in calibration
         ]
+        # The final `lead_time` steps of each rollout have no t+k label, so they
+        # are dropped from TRAINING. They are still scored at inference: a short
+        # score array would misalign every downstream index.
+        keep = slice(0, len(raw[0]) - lead_time) if lead_time else slice(None)
+        targets = [d[lead_time:] if lead_time else d for d in raw]
 
         # Folds over rollouts, assigned round-robin so every fold gets an even
         # share regardless of ordering.
@@ -120,9 +143,11 @@ class LearnedCeilingDetector:
             if not train or not held:
                 continue
 
-            model = HistGradientBoostingRegressor(max_iter=200, learning_rate=0.1, random_state=0)
+            model = HistGradientBoostingRegressor(
+                max_iter=max_iter, learning_rate=0.1, random_state=0
+            )
             model.fit(
-                np.concatenate([features[i] for i in train]),
+                np.concatenate([features[i][keep] for i in train]),
                 np.concatenate([targets[i] for i in train]),
             )
             for i in held:
@@ -151,3 +176,66 @@ class LearnedCeilingDetector:
                 "trace not registered with the ceiling detector: it has no held-out "
                 "fold, and scoring it in-sample would inflate the ceiling"
             ) from None
+
+
+class LearnedCeilingDetector(_CrossFittedRegressor):
+    """A measurement, not a method: how much signal do these features carry?
+
+    Targets divergence at the *current* step. That is a proxy for the task the sweep
+    scores, which is why it is not an upper bound in the strict sense -- it loses on
+    2 of 10 DMC tasks. See FINDINGS.md section 2.
+
+    The name is a misnomer and stays anyway: it is written into `rescored.json`
+    across every run, and renaming it would make stored results unmatchable.
+    """
+
+    name = "learned_ceiling"
+    #: Reads stored quantities and rolls no models, but this is not a price --
+    #: nothing fitted on its own labels can be deployed. See `is_oracle`.
+    relative_cost = 0.01
+    #: Never rank this beside real detectors as though it were one.
+    is_oracle = True
+
+    def __init__(
+        self, calibration: Sequence[Trace], *, n_folds: int = 5, max_iter: int = 200
+    ) -> None:
+        super().__init__(calibration, n_folds=n_folds, lead_time=0, max_iter=max_iter)
+
+
+class SupervisedLeadDetector(_CrossFittedRegressor):
+    """A deployable detector trained on the lead-time label.
+
+    The point of the whole project's strongest finding: a world model hands you
+    objective divergence labels for free, because you can step the simulator
+    alongside the imagined rollout. All eight methods in the motivating literature
+    design *unsupervised* uncertainty signals anyway. This trains on the labels.
+
+    **Deployable, not an oracle.** It needs labels to fit and none to run: train
+    offline on simulator-labelled rollouts, then monitor with no simulator present.
+    That is exactly the situation the field studies, which is what makes the
+    unsupervised constraint self-imposed.
+
+    **Its real cost is not compute.** A gradient-boosted tree beside a world-model
+    forward pass is free, so `relative_cost` is the cheap tier. What it needs is a
+    *simulator* to generate the offline labels -- which the unsupervised methods do
+    not. That constraint belongs in any comparison and is stated in FINDINGS.md.
+
+    Targets divergence at `lead_time` steps ahead, so it optimises the task the sweep
+    actually scores rather than a correlate of it.
+    """
+
+    name = "supervised_lead"
+    relative_cost = 0.01
+    is_oracle = False
+
+    def __init__(
+        self,
+        calibration: Sequence[Trace],
+        *,
+        n_folds: int = 5,
+        lead_time: int = 5,
+        max_iter: int = 200,
+    ) -> None:
+        if lead_time < 1:
+            raise ValueError(f"lead_time must be >= 1 for a lead-time detector, got {lead_time}")
+        super().__init__(calibration, n_folds=n_folds, lead_time=lead_time, max_iter=max_iter)

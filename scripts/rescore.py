@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 from wmfd.detectors.conformal import ConformalLatentDetector
-from wmfd.detectors.learned import LearnedCeilingDetector
+from wmfd.detectors.learned import LearnedCeilingDetector, SupervisedLeadDetector
 from wmfd.detectors.precomputed import PrecomputedDetector
 from wmfd.detectors.trivial import (
     LatentDriftDetector,
@@ -91,6 +91,10 @@ def main() -> int:
         # measures how much signal these features contain at all. Cross-fitted
         # by rollout, and flagged is_oracle so it is never read as a method.
         LearnedCeilingDetector(traces),
+        # The deployable version of the above: same features, but trained on the
+        # lead-time label rather than a contemporaneous proxy, and ranked as a real
+        # detector because it needs labels offline only.
+        SupervisedLeadDetector(traces, lead_time=5),
     ]
     for name, scores in loaded.precomputed_scores.items():
         # Both disagreement detectors cost one forward pass per rollout, and the

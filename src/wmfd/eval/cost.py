@@ -46,6 +46,9 @@ _SINGLE_MODEL_DETECTORS = frozenset(
         # predicts. Listed so cost lookups do not raise; its number is a
         # measurement budget, not a price. See detectors/learned.py.
         "learned_ceiling",
+        # Deployable: trained offline on simulator-labelled rollouts, run with no
+        # simulator. Its real cost is needing labelled data, not compute.
+        "supervised_lead",
     }
 )
 
@@ -198,7 +201,7 @@ def declared_inference_cost(detector: str, *, members: int) -> float:
     would silently misprice any run with a different ensemble size.
     """
     from wmfd.detectors.conformal import ConformalLatentDetector
-    from wmfd.detectors.learned import LearnedCeilingDetector
+    from wmfd.detectors.learned import LearnedCeilingDetector, SupervisedLeadDetector
     from wmfd.detectors.trivial import (
         LatentDriftDetector,
         MotionEnergyDetector,
@@ -218,6 +221,7 @@ def declared_inference_cost(detector: str, *, members: int) -> float:
             ReconstructionErrorDetector,
             ConformalLatentDetector,
             LearnedCeilingDetector,
+            SupervisedLeadDetector,
         )
     }
     if detector not in declared:
