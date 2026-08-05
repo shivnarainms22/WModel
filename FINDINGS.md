@@ -54,8 +54,14 @@ denoising variance). Both were implemented here independently.
 ## 2. Finding 1 — a 0.01-cost supervised detector beats every published-style method on 10 of 10 tasks
 
 Every one of the eight methods in §1 designs an **unsupervised** uncertainty signal,
-and the flagship paper states why: staying label-free *"avoids the overhead of
-annotating divergence ground-truth across 210 tasks and 427 hours of video."*
+and the reported motivation for staying label-free is the cost of annotating
+divergence ground truth at scale.
+
+> **Sourcing note.** Claims in this document about other papers' contents come from
+> abstracts and secondary summaries, not from a full reading of each paper. They are
+> paraphrased rather than quoted for that reason, and anyone building on the
+> comparison should check the primary sources. Every number about *this* project's own
+> runs is computed from `results/` in this repository.
 
 **In a simulator setting there is no annotation.** Step the simulator alongside the
 imagined rollout and the label falls out for free. The stated reason for the
@@ -133,9 +139,10 @@ outcomes*; Cosmos-Surg-dVRK ([arXiv:2510.16240](https://arxiv.org/abs/2510.16240
 probes for *policy* success. Both use world models as feature extractors. Neither
 detects whether the world model's own rollout has diverged.
 
-**What is new:** the world-model detection literature reports no supervised baseline
-and no upper bound, and declines supervision on grounds of annotation cost that a
-simulator removes. Taking the labels beats every published-style signal on every task
+**What is new, as far as I could establish:** I found no supervised baseline and no
+upper bound in the world-model detection papers I surveyed, and the grounds given
+for declining supervision are annotation costs that a simulator removes. That is a
+claim about my survey, not a proof of absence. Taking the labels beats every published-style signal on every task
 tested, at the cheapest cost tier.
 
 ## 3. Finding 2 — the cost metric is wrong

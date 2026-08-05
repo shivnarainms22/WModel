@@ -37,9 +37,8 @@ tasks, ~1000 paired rollouts each.
 
 ## 1. Take the free labels, and a 0.01-cost detector beats everything
 
-Every one of the eight methods is unsupervised. The flagship paper says why: staying
-label-free *"avoids the overhead of annotating divergence ground-truth across 210
-tasks and 427 hours of video."*
+Every one of the eight methods is unsupervised. The stated motivation for staying
+label-free is the cost of annotating divergence ground truth at scale.
 
 **In a simulator setting there is no annotation.** That's the point above — the
 labels fall out of stepping the sim.
@@ -130,8 +129,7 @@ a passing gate.
 ## 4. Step-normalise your signal, or time will eat it
 
 The standard way to validate an uncertainty signal is to correlate it with realised
-rollout error, pooled over every (rollout, step) pair. The flagship paper reports
-ρ≈0.80 that way.
+rollout error, pooled over every (rollout, step) pair. The flagship paper reports a strong correlation (ρ≈0.8) that way.
 
 Divergence grows with the rollout step. So does nearly every uncertainty signal. They
 can correlate through the clock alone, whether or not the signal knows *which* rollout
@@ -177,8 +175,9 @@ and severe, not general.
 - **One architecture.** RSSM only.
 - **Not a novelty claim.** That supervision beats unsupervised UQ is established in the
   LLM literature. Supervised classification with world-model backbones exists too —
-  but for *task* outcomes, not model divergence. What's actually missing from the
-  world-model literature is a supervised baseline or an upper bound at all.
+  but for *task* outcomes, not model divergence. What I could not find anywhere in the
+  world-model literature I surveyed is a supervised baseline or an upper bound at
+  all — though absence of evidence in a survey is not proof of absence.
 - **n=1 per task** for findings 3 and 4 on the 10-task set.
 
 ## What it is
