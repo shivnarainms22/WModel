@@ -27,6 +27,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_dirs", type=Path, nargs="+")
     parser.add_argument("--lead-time", type=int, default=5)
+    parser.add_argument(
+        "--vs",
+        metavar="DETECTOR",
+        help="compare one detector against the best of all the others, which is the "
+        "table FINDINGS.md section 2 reports. Without this, the ceiling is compared "
+        "against the best deployable detector including that one.",
+    )
     args = parser.parse_args()
 
     rows = []
@@ -50,6 +57,17 @@ def main() -> int:
         ]
         task = f"{run.provenance.get('domain', '?')}/{run.provenance.get('task', '?')}"
 
+        if args.vs:
+            # The subject against the best of everything else -- the section 2 table.
+            subject = next((r for r in ranked if r.detector == args.vs), None)
+            others = [r for r in ranked if r.detector != args.vs and r.detector not in ORACLES]
+            if subject is None or not others:
+                missing.append(task)
+                continue
+            best = max(others, key=lambda r: r.auroc_ci_low)
+            rows.append((task, subject.auroc_ci_low, best.detector, best.auroc_ci_low))
+            continue
+
         ceiling = next((r for r in ranked if r.detector in ORACLES), None)
         deployable = [r for r in ranked if r.detector not in ORACLES]
         if ceiling is None or not deployable:
@@ -63,10 +81,12 @@ def main() -> int:
         return 2
 
     rows.sort(key=lambda r: -(r[1] - r[3]))
-    print(f"  {'task':<26}{'ceiling':>9}{'best deployable':>28}{'headroom':>11}")
+    subject_col = args.vs or "ceiling"
+    other_col = "best of the rest" if args.vs else "best deployable"
+    print(f"  {'task':<26}{subject_col:>16}{other_col:>30}{'gain':>11}")
     for task, ceiling, name, best in rows:
         best_cell = f"{name} {best:.4f}"
-        print(f"  {task:<26}{ceiling:>9.4f}{best_cell:>28}{ceiling - best:>+11.4f}")
+        print(f"  {task:<26}{ceiling:>16.4f}{best_cell:>30}{ceiling - best:>+11.4f}")
 
     gaps = np.array([c - b for _, c, _, b in rows])
     print(

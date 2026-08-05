@@ -88,6 +88,12 @@ it.
 | walker/walk | `ensemble_disagreement` | 0.5383 | **0.5544** | +0.016 |
 | hopper/hop | `ensemble_disagreement` | 0.5669 | **0.5819** | +0.015 |
 
+Regenerate that table from the committed data, no cluster required:
+
+```bash
+python scripts/headroom.py results/gate_*_s0.json --vs supervised_lead
+```
+
 **10 of 10. Median +0.111.** And on the three tasks where the 5-member ensemble was
 the best available detector, it wins at **1/96,500th the ensemble's attributable
 cost** (§3).

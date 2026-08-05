@@ -132,6 +132,7 @@ threshold or a lead time is a CPU rescore, not a new GPU job**:
 python scripts/rescore.py <run_dir>              # replays a whole sweep in seconds
 python scripts/compare_detectors.py <run_dirs>   # paired comparison + replication table
 python scripts/headroom.py <run_dirs>            # how much signal nobody is extracting
+python scripts/headroom.py results/*_s0.json --vs supervised_lead   # the headline table
 python scripts/confound_check.py <run_dirs>      # pooled vs step-controlled correlation
 python scripts/diagnose_divergence.py <run_dirs> # why a detector works, or does not
 python scripts/make_figures.py <run_dirs>        # the figures in POST.md
