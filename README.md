@@ -14,7 +14,8 @@ drifted. No annotators, no judge model, no contested labels.
 
 ---
 
-**→ [FINDINGS.md](FINDINGS.md) is the write-up**: three findings, two failed
+**→ [POST.md](POST.md)** is the short version, written to be read.
+**→ [FINDINGS.md](FINDINGS.md)** is the full write-up: four findings, two failed
 hypotheses, and the limitations that bound them.
 
 ## The result
