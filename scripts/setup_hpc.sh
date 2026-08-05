@@ -4,7 +4,7 @@
 # RUN THIS INSIDE AN srun ALLOCATION, NOT ON THE LOGIN NODE:
 #
 #   srun --partition=short --time=1:00:00 --cpus-per-task=4 --mem=16G --pty bash
-#   bash ~/WModel/scripts/setup_cluster.sh
+#   bash ~/WModel/scripts/setup_hpc.sh
 #
 # The login node SIGKILLs processes that use too much RAM, and `conda create`
 # gets killed mid-extraction. That is not a hypothetical — it happened during
@@ -16,6 +16,24 @@ set -euo pipefail
 
 ENV_NAME="${ENV_NAME:-wmfd}"
 REPO_DIR="${REPO_DIR:-${HOME}/WModel}"
+
+# A comment in capitals did not stop this being run on a login node, where conda
+# create is SIGKILLed at ~85% of package extraction and leaves a half-built env
+# that then reports "Could not find conda environment". So it is a guard now.
+if [[ -z "${SLURM_JOB_ID:-}" && -z "${ALLOW_LOGIN_NODE:-}" ]]; then
+    cat >&2 <<'MSG'
+REFUSING: no SLURM allocation detected.
+
+`conda create` needs more RAM than a login node allows and is SIGKILLed partway
+through extraction, leaving an env that looks absent. Get an allocation first:
+
+  srun --partition=short --time=1:00:00 --cpus-per-task=4 --mem=16G --pty bash
+  bash ~/WModel/scripts/setup_hpc.sh
+
+Set ALLOW_LOGIN_NODE=1 to override, if you are certain.
+MSG
+    exit 1
+fi
 
 echo "=== WModel cluster setup on $(hostname) ==="
 
