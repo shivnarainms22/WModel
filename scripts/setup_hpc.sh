@@ -59,6 +59,16 @@ if conda env list | grep -qE "^${ENV_NAME}\s"; then
 fi
 
 if [ "${NEEDS_BUILD}" -eq 1 ]; then
+    # ~/.conda is a symlink to /scratch on this cluster, and /scratch reaps by
+    # atime -- it deleted the envs directory outright, after which `conda create`
+    # fails with NotWritableError on a path that simply does not exist. That reads
+    # like a permissions or quota problem and is neither. Recreate the tree first.
+    CONDA_ROOT="$(readlink -f "${HOME}/.conda" 2>/dev/null || echo "${HOME}/.conda")"
+    if [[ ! -d "${CONDA_ROOT}/envs" || ! -d "${CONDA_ROOT}/pkgs" ]]; then
+        echo "conda tree missing under ${CONDA_ROOT} (scratch reap?) -- recreating"
+        mkdir -p "${CONDA_ROOT}/envs" "${CONDA_ROOT}/pkgs"
+    fi
+
     echo "creating env '${ENV_NAME}'..."
     conda create -n "${ENV_NAME}" python=3.11 -y
 fi
