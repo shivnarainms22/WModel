@@ -64,9 +64,10 @@ Two further findings, across all 10 DMC tasks:
   that calibrates per step by construction was untouched: 0 severe, 0 flips.
 - **The field declines free labels for a reason that doesn't apply.** Published methods
   stay unsupervised to avoid annotation cost, but a simulator supplies divergence
-  labels for nothing. Training on them beats the best deployable detector on **8 of 10
-  tasks** (median +0.053, up to +0.143), and the gain concentrates where detection
-  already works (rank correlation +0.83).
+  labels for nothing — see the headline above. An earlier oracle *reference*, trained
+  on contemporaneous divergence rather than the lead-time target, put the available
+  gain at +0.053 median; the deployable detector trained on the right target reaches
+  **+0.111**, so that reference understated it by roughly half.
 
 And a hypothesis that **failed**: across-rollout dispersion predicting detector
 efficacy passed its pre-registered threshold (+0.75 against ≥0.7) and still should not
