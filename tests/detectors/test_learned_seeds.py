@@ -59,8 +59,8 @@ GOLDEN_DEFAULT_SCORE = np.array(
 )
 
 
-def _traces(n=6):
-    return [make_trace(seed=s) for s in range(n)]
+def _traces(n=6, **kwargs):
+    return [make_trace(seed=s, **kwargs) for s in range(n)]
 
 
 def _fit(traces, **kwargs):
@@ -85,3 +85,39 @@ def test_the_default_fit_is_deterministic():
 def test_the_default_fit_matches_the_captured_golden():
     traces = _traces()
     np.testing.assert_array_equal(_fit(traces).score(traces[0]), GOLDEN_DEFAULT_SCORE)
+
+
+# --- fold_seed / tree_seed plumbing --------------------------------------------
+
+
+def test_tree_seed_changes_the_fit():
+    """`random_state` only has an observable effect on `HistGradientBoostingRegressor`
+    once a training fold clears its 10_000-sample early-stopping threshold --
+    below that, `max_features=1.0` and no early stopping mean nothing in the fit
+    path reads the RNG at all, verified empirically against sklearn's source.
+    The usual small fixture (6 traces x horizon 20) would pass this test whether
+    or not `tree_seed` were wired to anything, so the horizon is widened here,
+    for this one test only, to actually cross that threshold.
+    """
+    traces = _traces(horizon=3000)
+    a = SupervisedLeadDetector(traces, lead_time=LEAD, max_iter=TEST_ITERS, tree_seed=0)
+    b = SupervisedLeadDetector(traces, lead_time=LEAD, max_iter=TEST_ITERS, tree_seed=1)
+    assert not np.array_equal(a.score(traces[0]), b.score(traces[0]))
+
+
+def test_fold_seed_changes_the_partition():
+    traces = _traces()
+    default = SupervisedLeadDetector(traces, lead_time=LEAD, max_iter=TEST_ITERS)
+    permuted = SupervisedLeadDetector(traces, lead_time=LEAD, max_iter=TEST_ITERS, fold_seed=1)
+    assert [default.fold_of(t) for t in traces] != [permuted.fold_of(t) for t in traces]
+
+
+def test_fold_seed_none_is_the_documented_round_robin():
+    traces = _traces(n=6)
+    detector = SupervisedLeadDetector(traces, lead_time=LEAD, max_iter=TEST_ITERS)
+    assert [detector.fold_of(t) for t in traces] == [i % 5 for i in range(6)]
+
+
+def test_a_negative_fold_seed_is_rejected():
+    with pytest.raises(ValueError, match="fold_seed"):
+        SupervisedLeadDetector(_traces(), lead_time=LEAD, max_iter=TEST_ITERS, fold_seed=-1)
