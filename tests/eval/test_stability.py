@@ -1,0 +1,144 @@
+import numpy as np
+import pytest
+
+from wmfd.eval.compare import Cell
+from wmfd.eval.stability import (
+    SeedOrigin,
+    assert_grid_is_non_vacuous,
+    derive_seed,
+    fitting_range,
+    margin_at_cell,
+    two_level_budget,
+)
+
+from .test_compare import COSTS
+from .test_compare import _sweep as _sweep_priced
+
+# `_row` prices every detector from a cost table, and test_compare.py's never
+# needed the learned detectors. Pass our own mapping rather than mutating the
+# shared one: a module-level `setdefault` on an imported dict couples the two
+# test modules through import order, so a later assertion on `COSTS` would fail
+# only when both files run together and the cause would be three files away.
+# The values are inert here -- `margin_at_cell` never reads `relative_cost`.
+_COSTS = {**COSTS, "supervised_lead": 0.01, "learned_ceiling": 0.01}
+
+
+def _sweep(scores_by_cell, pairs_by_cell=None):
+    """`test_compare._sweep`, priced for the learned detectors as well."""
+    return _sweep_priced(scores_by_cell, pairs_by_cell, costs=_COSTS)
+
+
+def test_seed_comes_from_the_dir_name_when_provenance_lacks_it():
+    assert derive_seed("gate_cartpole_swingup_s0", {}) == SeedOrigin(0, "dirname")
+
+
+def test_provenance_is_preferred_as_the_source_when_present_and_agreeing():
+    assert derive_seed("gate_walker_walk_s1", {"seed": 1}) == SeedOrigin(1, "provenance")
+
+
+def test_a_disagreeing_seed_is_an_error_not_a_preference():
+    with pytest.raises(ValueError, match="disagree"):
+        derive_seed("gate_walker_walk_s1", {"seed": 2})
+
+
+def test_a_run_dir_without_a_seed_suffix_is_rejected():
+    with pytest.raises(ValueError, match="seed suffix"):
+        derive_seed("gate_walker_walk", {})
+
+
+def test_margin_is_measured_against_the_best_non_oracle_competitor():
+    rows = _sweep(
+        {
+            (1.0, 5): {
+                "supervised_lead": 0.80,
+                "reconstruction_error": 0.70,
+                "step_index": 0.50,
+                "learned_ceiling": 0.95,
+            }
+        }
+    )
+    assert margin_at_cell(rows, Cell(tau=1.0, lead_time=5)) == pytest.approx(0.10)
+
+
+def test_the_oracle_is_excluded_even_when_it_wins():
+    """learned_ceiling is fitted on its own labels; ranking it as a competitor
+    would understate the margin against anything deployable."""
+    rows = _sweep({(1.0, 5): {"supervised_lead": 0.80, "learned_ceiling": 0.99}})
+    with pytest.raises(ValueError, match="no non-oracle competitor"):
+        margin_at_cell(rows, Cell(tau=1.0, lead_time=5))
+
+
+def test_a_negative_margin_is_reported_not_clamped():
+    rows = _sweep({(1.0, 5): {"supervised_lead": 0.60, "latent_drift": 0.75}})
+    assert margin_at_cell(rows, Cell(tau=1.0, lead_time=5)) == pytest.approx(-0.15)
+
+
+def test_an_undefined_competitor_cell_is_skipped_not_treated_as_zero():
+    rows = _sweep(
+        {
+            (1.0, 5): {
+                "supervised_lead": 0.80,
+                "latent_drift": float("nan"),
+                "motion_energy": 0.70,
+            }
+        }
+    )
+    assert margin_at_cell(rows, Cell(tau=1.0, lead_time=5)) == pytest.approx(0.10)
+
+
+def test_a_missing_target_is_an_error():
+    rows = _sweep({(1.0, 5): {"latent_drift": 0.70}})
+    with pytest.raises(KeyError, match="supervised_lead"):
+        margin_at_cell(rows, Cell(tau=1.0, lead_time=5))
+
+
+def test_identical_replicates_have_exactly_zero_spread():
+    assert fitting_range([0.10, 0.10, 0.10]) == 0.0
+
+
+def test_the_range_spans_min_to_max():
+    assert fitting_range([0.10, 0.14, 0.12]) == pytest.approx(0.04)
+
+
+def test_a_single_replicate_cannot_be_a_range():
+    with pytest.raises(ValueError, match="at least two"):
+        fitting_range([0.10])
+
+
+def test_identical_scores_across_the_grid_are_rejected_as_vacuous():
+    """The failure this exists to catch: seeds not wired through.
+
+    Every replicate returning the same score makes the range 0.0, which reads as
+    "perfectly stable" while actually meaning nothing was varied. No stability
+    claim is permitted from a grid that did not move.
+    """
+    scores = [np.array([1.0, 2.0]), np.array([1.0, 2.0])]
+    with pytest.raises(ValueError, match="did not move"):
+        assert_grid_is_non_vacuous(scores)
+
+
+def test_a_grid_that_moved_passes_the_gate():
+    scores = [np.array([1.0, 2.0]), np.array([1.0, 2.5])]
+    assert_grid_is_non_vacuous(scores)  # does not raise
+
+
+def test_the_budget_reports_fitting_against_across_seed_spread():
+    budget = two_level_budget(
+        {
+            0: [0.10, 0.11],  # seed -> margins across the fit grid
+            1: [0.20, 0.21],
+            2: [0.15, 0.16],
+        }
+    )
+    assert budget.fitting_range == pytest.approx(0.01)  # median within-seed
+    assert budget.seed_range == pytest.approx(0.10)  # 0.20 - 0.10 at r0
+    assert budget.fitting_dominates is False
+
+
+def test_a_single_seed_task_reports_no_seed_range():
+    budget = two_level_budget({0: [0.10, 0.13]})
+    assert budget.seed_range is None
+    assert budget.fitting_dominates is None
+    # Six of ten tasks are n=1, so the single-seed branch is the common path, not
+    # an edge case: its fitting range has to be right, not merely present.
+    assert budget.fitting_range == pytest.approx(0.03)
