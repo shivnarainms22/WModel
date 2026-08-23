@@ -23,7 +23,7 @@ import sklearn
 
 from wmfd.detectors.learned import SupervisedLeadDetector
 
-from .test_supervised import LEAD, TEST_ITERS, make_trace
+from .test_supervised import LEAD, TEST_ITERS, _auroc_at_lead, make_trace
 
 #: The environment the golden below was captured on. Exact tree outputs are not
 #: reproducible across scikit-learn builds, so the golden is gated on this
@@ -121,3 +121,90 @@ def test_fold_seed_none_is_the_documented_round_robin():
 def test_a_negative_fold_seed_is_rejected():
     with pytest.raises(ValueError, match="fold_seed"):
         SupervisedLeadDetector(_traces(), lead_time=LEAD, max_iter=TEST_ITERS, fold_seed=-1)
+
+
+# --- cross-fit integrity under every permutation, and the guard's own test ----
+
+
+@pytest.mark.parametrize("fold_seed", [None, 0, 1, 2])
+def test_no_trace_is_scored_by_a_model_trained_on_itself(fold_seed):
+    traces = _traces()
+    detector = SupervisedLeadDetector(
+        traces, lead_time=LEAD, max_iter=TEST_ITERS, fold_seed=fold_seed
+    )
+    for i, trace in enumerate(traces):
+        assert i not in detector.training_indices_for(trace)
+
+
+@pytest.mark.parametrize("fold_seed", [None, 0, 1, 2])
+def test_every_fold_is_populated(fold_seed):
+    traces = _traces(n=10)
+    detector = SupervisedLeadDetector(
+        traces, lead_time=LEAD, max_iter=TEST_ITERS, fold_seed=fold_seed
+    )
+    assert len({detector.fold_of(t) for t in traces}) == 5
+
+
+def test_the_leak_guard_can_actually_fire():
+    """A guard that cannot fail is worse than no guard.
+
+    `training_indices_for` excludes a trace's own fold by comparing
+    `fold_of(other) != fold_of(trace)`, and `fold_of(trace)` is read from the
+    exact same dict as the comparison -- so a trace's own index can *never*
+    satisfy that inequality, for any content of `_fold_of` whatsoever.
+    Checked directly: collapsing every trace into a single fold (as one might
+    first try) still returns an empty training set under the *correct*
+    implementation, so it cannot distinguish "correctly excludes itself" from
+    "always returns nothing". That would make the self-exclusion check above
+    unable to ever fail, which is exactly the vacuous guard this test exists
+    to rule out.
+
+    What a broken, always-empty `training_indices_for` *does* fail is
+    non-emptiness: a real cross-fit trains each held-out model on the other
+    folds' data, so the training set for every trace must be non-empty
+    whenever more than one fold has members. Verified by temporarily
+    monkeypatching `training_indices_for` to `lambda self, trace: set()`: the
+    two parametrized tests above kept passing (vacuously -- `i not in set()`
+    is always true), while this test failed on the first trace. Reverted
+    after confirming.
+    """
+    traces = _traces(n=10)
+    detector = SupervisedLeadDetector(traces, lead_time=LEAD, max_iter=TEST_ITERS)
+    for trace in traces:
+        assert detector.training_indices_for(trace), (
+            "the integrity check cannot detect a training set that is always empty"
+        )
+
+
+# --- the null holds across the whole fitting grid ------------------------------
+
+
+@pytest.mark.parametrize("fold_seed", [None, 1])
+@pytest.mark.parametrize("tree_seed", [0, 1])
+def test_uninformative_features_score_at_chance_for_every_fit(fold_seed, tree_seed):
+    """A mechanical test over shapes will not catch a confounded statistic.
+
+    If labels carry no relation to any feature, the fitted score must be
+    uninformative -- for every arbitrary fitting choice, not merely the one
+    that happened to be committed. Mirrors
+    `test_uninformative_features_score_at_chance` in `test_supervised.py`,
+    reusing its fixture construction and its tolerance unchanged.
+
+    The fixture is widened to `horizon=3000`, for the same reason as
+    `test_tree_seed_changes_the_fit` above: `random_state` only has an
+    observable effect on `HistGradientBoostingRegressor` once a training fold
+    clears 10_000 samples, and at the usual small fixture (6 traces x horizon
+    20) half of this grid's `tree_seed` values would silently refit the
+    identical model, making that half of the parametrization vacuous. At
+    `horizon=3000` every training fold holds >= 4 traces x 2995 samples >
+    10_000, so both `fold_seed` and `tree_seed` are load-bearing here.
+    """
+    traces = _traces(n=6, horizon=3000, signal=0.0)
+    detector = SupervisedLeadDetector(
+        traces,
+        lead_time=LEAD,
+        max_iter=TEST_ITERS,
+        fold_seed=fold_seed,
+        tree_seed=tree_seed,
+    )
+    assert _auroc_at_lead(detector, traces) == pytest.approx(0.5, abs=0.08)
