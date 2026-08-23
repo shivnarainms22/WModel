@@ -5,6 +5,7 @@ from wmfd.eval.compare import Cell
 from wmfd.eval.stability import (
     SeedOrigin,
     assert_grid_is_non_vacuous,
+    best_competitor_at_cell,
     derive_seed,
     fitting_range,
     margin_at_cell,
@@ -90,6 +91,36 @@ def test_a_missing_target_is_an_error():
     rows = _sweep({(1.0, 5): {"latent_drift": 0.70}})
     with pytest.raises(KeyError, match="supervised_lead"):
         margin_at_cell(rows, Cell(tau=1.0, lead_time=5))
+
+
+def test_best_competitor_at_cell_is_the_row_margin_at_cell_subtracts():
+    """Fix 1: `margin_at_cell` and `scripts/stability.py`'s `competitor_best`
+    share this one helper now. Pin that the row it returns is exactly the row
+    whose `auroc_ci_low` produces the margin, so the two can never diverge."""
+    rows = _sweep(
+        {
+            (1.0, 5): {
+                "supervised_lead": 0.80,
+                "reconstruction_error": 0.70,
+                "step_index": 0.50,
+                "learned_ceiling": 0.95,
+            }
+        }
+    )
+    cell = Cell(tau=1.0, lead_time=5)
+    best = best_competitor_at_cell(rows, cell)
+    assert best.detector == "reconstruction_error"
+    assert best.auroc_ci_low == pytest.approx(0.70)
+
+    by_name = {r.detector: r for r in rows if r.tau == cell.tau and r.lead_time == cell.lead_time}
+    expected_margin = by_name["supervised_lead"].auroc_ci_low - best.auroc_ci_low
+    assert margin_at_cell(rows, cell) == pytest.approx(expected_margin)
+
+
+def test_best_competitor_at_cell_excludes_the_oracle_even_when_it_wins():
+    rows = _sweep({(1.0, 5): {"supervised_lead": 0.80, "learned_ceiling": 0.99}})
+    with pytest.raises(ValueError, match="no non-oracle competitor"):
+        best_competitor_at_cell(rows, Cell(tau=1.0, lead_time=5))
 
 
 def test_identical_replicates_have_exactly_zero_spread():

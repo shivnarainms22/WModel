@@ -59,6 +59,28 @@ def derive_seed(run_name: str, provenance: dict[str, Any]) -> SeedOrigin:
     return SeedOrigin(from_name, "provenance")
 
 
+def best_competitor_at_cell(results: Sequence[DetectorResult], cell: Cell) -> DetectorResult:
+    """The winning non-oracle, non-NaN row at `cell` -- the margin's subtrahend.
+
+    Shared by `margin_at_cell` and `scripts/stability.py` (which reports this
+    same row as `competitor_best`) so there is exactly one definition of "best
+    deployable competitor" and the human-readable output can never drift from
+    the number the margin was actually computed against.
+
+    NaN competitors are skipped: a detector that could not be scored here is
+    not a competitor, and treating it as 0.0 would inflate the margin.
+    """
+    rows = [r for r in results if r.tau == cell.tau and r.lead_time == cell.lead_time]
+    competitors = [
+        r
+        for r in rows
+        if r.detector != TARGET and r.detector not in ORACLES and not math.isnan(r.auroc_ci_low)
+    ]
+    if not competitors:
+        raise ValueError(f"no non-oracle competitor is defined at {cell}")
+    return max(competitors, key=lambda r: r.auroc_ci_low)
+
+
 def margin_at_cell(results: Sequence[DetectorResult], cell: Cell) -> float:
     """`supervised_lead`'s lower bound minus the best deployable competitor's.
 
@@ -68,8 +90,7 @@ def margin_at_cell(results: Sequence[DetectorResult], cell: Cell) -> float:
     `auroc_ci_low` is movement in AUROC rather than in the interval width.
 
     `auroc_ci_low` rather than raw AUROC, because that is what `gate.py` selects
-    on. NaN competitors are skipped: a detector that could not be scored here is
-    not a competitor, and treating it as 0.0 would inflate the margin.
+    on.
 
     This is a paired difference within one task at one cell. It must never be
     pooled across tasks or cells -- that pooling is a different, separate
@@ -80,14 +101,8 @@ def margin_at_cell(results: Sequence[DetectorResult], cell: Cell) -> float:
     if TARGET not in by_name:
         raise KeyError(f"{TARGET} absent at {cell}")
 
-    competitors = [
-        r.auroc_ci_low
-        for r in rows
-        if r.detector != TARGET and r.detector not in ORACLES and not math.isnan(r.auroc_ci_low)
-    ]
-    if not competitors:
-        raise ValueError(f"no non-oracle competitor is defined at {cell}")
-    return float(by_name[TARGET].auroc_ci_low - max(competitors))
+    best = best_competitor_at_cell(results, cell)
+    return float(by_name[TARGET].auroc_ci_low - best.auroc_ci_low)
 
 
 def fitting_range(margins: Sequence[float]) -> float:
