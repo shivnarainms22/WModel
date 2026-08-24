@@ -18,6 +18,8 @@
 #   FOLD_SEEDS  comma list, `none` = the original round-robin (default none,0,1,2)
 #   TREE_SEEDS  comma list of ints                            (default 0,1,2,3)
 #   LEAD_TIME   lead time to evaluate at                      (default 5)
+#   OUT_NAME    output filename per run dir                   (default stability.json)
+#   RUN_GLOB    which run dirs to sweep                       (default gate_*)
 
 #SBATCH --partition=short
 #SBATCH --job-name=wmfd-stability
@@ -50,6 +52,11 @@ LEAD_TIME="${LEAD_TIME:-5}"
 # (OUT_NAME=stability_ref.json) does not make a later grid pass skip every run
 # dir as "already done". Two different sweeps must not compete for one filename.
 OUT_NAME="${OUT_NAME:-stability.json}"
+# Restricts which run dirs are swept. A fitting grid costs >30min per fit, so
+# running it on all 18 dirs is ~24h of mostly-uninformative work: the grid only
+# changes a conclusion where the margin is close to the across-seed range. Set
+# e.g. RUN_GLOB='gate_walker_walk_s*' to target that case.
+RUN_GLOB="${RUN_GLOB:-gate_*}"
 
 echo "=== stability sweep | job ${SLURM_JOB_ID:-local} | $(date) ==="
 echo "  node       : $(hostname)"
@@ -58,6 +65,7 @@ echo "  fold_seeds : ${FOLD_SEEDS}"
 echo "  tree_seeds : ${TREE_SEEDS}"
 echo "  lead_time  : ${LEAD_TIME}"
 echo "  out_name   : ${OUT_NAME}"
+echo "  run_glob   : ${RUN_GLOB}"
 echo
 
 # ---------- environment ----------
@@ -109,14 +117,14 @@ echo
 # replicates automatically, which is how the world-model-seed axis is meant to
 # land: as more run dirs, with no change here.
 shopt -s nullglob
-RUN_DIRS=("${RUNS}"/gate_*)
+RUN_DIRS=("${RUNS}"/${RUN_GLOB})
 shopt -u nullglob
 
 if [[ ${#RUN_DIRS[@]} -eq 0 ]]; then
-    echo "FATAL: no gate_* run dirs under ${RUNS}. Nothing to score." >&2
+    echo "FATAL: no ${RUN_GLOB} run dirs under ${RUNS}. Nothing to score." >&2
     exit 1
 fi
-echo "found ${#RUN_DIRS[@]} gate run dirs"
+echo "found ${#RUN_DIRS[@]} run dirs matching ${RUN_GLOB}"
 echo
 
 DONE=0

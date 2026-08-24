@@ -38,20 +38,29 @@ def _task_of(run_name: str) -> str:
     return re.sub(r"_s\d+$", "", run_name)
 
 
-def _stored_ci_low(run_name: str, cell: dict) -> float | None:
-    """The published `supervised_lead` lower bound at the same cell, if mirrored."""
+def _stored_ci_low(run_name: str, cell: dict) -> tuple[float | None, str]:
+    """The published `supervised_lead` lower bound at the same cell, and why not.
+
+    Returns a reason rather than a bare None, because the three ways this can
+    come back empty need different actions and lumping them together hid a real
+    finding once: eight runs reported "no mirror" when the files were present and
+    simply predated `supervised_lead`, which meant the headline detector had n=1
+    in `results/` while the runs themselves were n=3.
+    """
     path = REPO / "results" / f"{run_name}.json"
     if not path.exists():
-        return None
+        return None, "no file"
     rows = json.loads(path.read_text(encoding="utf-8"))["results"]
+    if not any(row["detector"] == "supervised_lead" for row in rows):
+        return None, "stale: needs rescore"
     for row in rows:
         if (
             row["detector"] == "supervised_lead"
             and row["lead_time"] == cell["lead_time"]
             and math.isclose(row["tau"], cell["tau"], rel_tol=1e-12, abs_tol=1e-12)
         ):
-            return float(row["auroc_ci_low"])
-    return None
+            return float(row["auroc_ci_low"]), "ok"
+    return None, "cell mismatch"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -75,6 +84,7 @@ def main(argv: list[str] | None = None) -> int:
         run = path.parent.name
         cell = payload["reference_cell"]
         replicates = payload["replicates"]
+        stored, why = _stored_ci_low(run, cell)
         records.append(
             {
                 "run": run,
@@ -83,24 +93,25 @@ def main(argv: list[str] | None = None) -> int:
                 "cell": cell,
                 "margins": [r["margin"] for r in replicates],
                 "ref_ci_low": replicates[0]["auroc_ci_low"],
-                "stored": _stored_ci_low(run, cell),
+                "stored": stored,
+                "why": why,
                 "best": payload["competitor_best"]["detector"],
             }
         )
 
     # ---- 1. N4b, first because everything else depends on it ----------------
     print("== N4b: does the reference refit reproduce the published number? ==")
-    print(f"{'run':32}{'refit':>10}{'stored':>10}{'delta':>12}")
+    print(f"{'run':32}{'refit':>10}{'stored':>10}{'delta / why':>20}")
     mismatched, unmirrored = [], []
     for rec in records:
         if rec["stored"] is None:
             unmirrored.append(rec["run"])
-            print(f"{rec['run']:32}{rec['ref_ci_low']:>10.5f}{'--':>10}{'no mirror':>12}")
+            print(f"{rec['run']:32}{rec['ref_ci_low']:>10.5f}{'--':>10}{rec['why']:>20}")
             continue
         delta = rec["ref_ci_low"] - rec["stored"]
         if abs(delta) > N4B_TOLERANCE:
             mismatched.append((rec["run"], delta))
-        print(f"{rec['run']:32}{rec['ref_ci_low']:>10.5f}{rec['stored']:>10.5f}{delta:>+12.2e}")
+        print(f"{rec['run']:32}{rec['ref_ci_low']:>10.5f}{rec['stored']:>10.5f}{delta:>+20.2e}")
 
     print()
     if mismatched:
@@ -112,7 +123,10 @@ def main(argv: list[str] | None = None) -> int:
         checked = len(records) - len(unmirrored)
         print(f"OK: all {checked} mirrored runs reproduce within {N4B_TOLERANCE:g}")
     if unmirrored:
-        print(f"   ({len(unmirrored)} run(s) not mirrored into results/: {', '.join(unmirrored)})")
+        print(f"   {len(unmirrored)} run(s) unusable for N4b:")
+        for run in unmirrored:
+            why = next(r["why"] for r in records if r["run"] == run)
+            print(f"     {run:32}{why}")
 
     # ---- 2. per-run margins -------------------------------------------------
     print("\n== margin at the reference cell (supervised_lead - best deployable) ==")
