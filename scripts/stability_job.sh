@@ -132,10 +132,22 @@ read -r -a _pats <<< "${RUN_GLOB}"
 shopt -s nullglob
 RUN_DIRS=()
 for _pat in "${_pats[@]}"; do
-    RUN_DIRS+=("${RUNS}"/${_pat})
+    _matched=("${RUNS}"/${_pat})
+    # A pattern matching nothing is a typo or a wrong assumption about a run-dir
+    # name, and nullglob drops it without a word -- the job then sweeps a SUBSET
+    # and reports success. That is exactly how a two-task grid quietly became a
+    # one-task grid: 'gate_hopper_hop_s*' matched nothing and the log said
+    # "1 scored, 0 skipped, 0 failed". Fail loudly instead.
+    if [[ ${#_matched[@]} -eq 0 ]]; then
+        shopt -u nullglob
+        echo "FATAL: pattern '${_pat}' matched no run dir under ${RUNS}." >&2
+        echo "       Check the name: ls -d ${RUNS}/${_pat}" >&2
+        exit 1
+    fi
+    RUN_DIRS+=("${_matched[@]}")
 done
 shopt -u nullglob
-unset _pat _pats
+unset _pat _pats _matched
 
 if [[ ${#RUN_DIRS[@]} -eq 0 ]]; then
     echo "FATAL: no ${RUN_GLOB} run dirs under ${RUNS}. Nothing to score." >&2
