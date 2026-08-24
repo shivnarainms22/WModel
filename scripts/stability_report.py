@@ -145,18 +145,31 @@ def main(argv: list[str] | None = None) -> int:
     for rec in records:
         by_task[rec["task"]][rec["seed"]] = rec["margins"]
 
-    print(f"{'task':28}{'n_seeds':>8}{'A(t)':>10}{'W_med':>10}  verdict")
+    print(f"{'task':28}{'n_seeds':>8}{'A(t)':>10}{'W_med':>10}{'W/A':>7}  reading")
     for task, margins_by_seed in sorted(by_task.items()):
         budget = two_level_budget(margins_by_seed)
         a = "--" if budget.seed_range is None else f"{budget.seed_range:.4f}"
         w = "--" if budget.fitting_range is None else f"{budget.fitting_range:.4f}"
-        if budget.fitting_dominates is None:
-            verdict = "not measurable yet"
-        elif budget.fitting_dominates:
-            verdict = "FITTING DOMINATES -- n=3 spread is contaminated"
+
+        # Report the RATIO, not `fitting_dominates`. That boolean thresholds a
+        # continuum at W >= A, so W=0.0144 against A=0.0157 returned False and
+        # read as "seed spread dominates" when the two are in fact the same size.
+        # A knife-edge rendered as a verdict is how a reassuring conclusion gets
+        # drawn from a number that does not support it.
+        if budget.fitting_range is None or budget.seed_range is None:
+            ratio, reading = "--", "not measurable yet"
+        elif budget.seed_range == 0.0:
+            ratio, reading = "inf", "no across-seed spread at all to compare against"
         else:
-            verdict = "seed spread dominates -- replication is the constraint"
-        print(f"{task:28}{len(margins_by_seed):>8}{a:>10}{w:>10}  {verdict}")
+            r = budget.fitting_range / budget.seed_range
+            ratio = f"{r:.2f}"
+            if r < 0.33:
+                reading = "seed spread dominates -- replication is the constraint"
+            elif r < 0.67:
+                reading = "comparable -- n=3 ranges are partly refit noise"
+            else:
+                reading = "CONTAMINATED -- refit noise is the size of seed spread"
+        print(f"{task:28}{len(margins_by_seed):>8}{a:>10}{w:>10}{ratio:>7}  {reading}")
 
     print(
         "\nA tight fitting interval is not evidence the headline is robust. It is a\n"
