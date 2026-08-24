@@ -37,6 +37,11 @@ N4B_TOLERANCE = 1e-6
 #: headline". Registered before any of this was measured, so it is not tuned.
 P1_THRESHOLD = 0.01
 
+#: Below this the two axis ranges are reported as indistinguishable rather than
+#: as one exceeding the other. Two levels per axis cannot resolve a difference
+#: finer than this, and a strict `>` turned exact ties into a false "VIOLATED".
+TIE_BAND = 1e-4
+
 
 def _task_of(run_name: str) -> str:
     return re.sub(r"_s\d+$", "", run_name)

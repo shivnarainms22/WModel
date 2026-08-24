@@ -218,9 +218,15 @@ class AxisRanges:
 def axis_ranges(replicates: Sequence[Mapping[str, Any]]) -> AxisRanges:
     """Split a fitting grid's spread into its tree-seed and fold-seed components.
 
-    Each axis is measured with the *other* held fixed, then the per-group ranges
-    are combined by median. Taking a range over replicates that vary both at once
-    would attribute the sum of both effects to whichever axis was inspected.
+    Each axis is measured with the *other* held fixed, then combined by taking the
+    **worst** per-group range. Taking a range over replicates that vary both at
+    once would attribute the sum of both effects to whichever axis was inspected.
+
+    **A 2x2 grid cannot separate main effects here, and the numbers say so
+    loudly.** On `walker_walk_s0` the tree seed moved the margin by 0.0165 at one
+    fold assignment and by 0.00006 at the other -- an interaction far larger than
+    either main effect. Treat a two-level result as "this axis can move the
+    margin by at least X", never as "this axis contributes X".
 
     `replicates` are the dicts written into `stability.json`: each carries
     `fold_seed`, `tree_seed` and `margin`.
@@ -231,7 +237,17 @@ def axis_ranges(replicates: Sequence[Mapping[str, Any]]) -> AxisRanges:
         for replicate in replicates:
             groups[replicate[key]].append(float(replicate["margin"]))
         spreads = [fitting_range(v) for v in groups.values() if len(v) > 1]
-        return float(np.median(spreads)) if spreads else None
+        # MAX, not median. Two reasons, and the first one is fatal to the median.
+        #
+        # 1. On a 2x2 grid, median-of-two is mean-of-two, and the two axis means
+        #    are algebraically the SAME NUMBER: |a-b| + |c-d| = b+c-a-d and
+        #    |a-c| + |b-d| = b+c-a-d. So the median form cannot distinguish the
+        #    axes at all -- it reported tree == fold to four decimals on three
+        #    separate runs, which is what exposed it.
+        # 2. P1 is a bound ("the range is below 0.01"), and a bound is decided by
+        #    the worst case. Averaging a large effect with a nil one hid a real
+        #    0.0165 tree-seed swing behind a comfortable 0.0083.
+        return float(max(spreads)) if spreads else None
 
     # Grouping BY fold_seed holds the fold assignment fixed, so what varies
     # inside each group is the tree seed -- and vice versa.

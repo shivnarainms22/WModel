@@ -215,10 +215,10 @@ def test_axis_ranges_measures_each_axis_with_the_other_held_fixed():
         _rep(0, 1, 0.132),
     ]
     ranges = axis_ranges(reps)
-    # tree: |0.100-0.104| = 0.004 and |0.130-0.132| = 0.002 -> median 0.003
-    assert ranges.tree == pytest.approx(0.003)
-    # fold: |0.100-0.130| = 0.030 and |0.104-0.132| = 0.028 -> median 0.029
-    assert ranges.fold == pytest.approx(0.029)
+    # tree: |0.100-0.104| = 0.004 and |0.130-0.132| = 0.002 -> worst 0.004
+    assert ranges.tree == pytest.approx(0.004)
+    # fold: |0.100-0.130| = 0.030 and |0.104-0.132| = 0.028 -> worst 0.030
+    assert ranges.fold == pytest.approx(0.030)
 
 
 def test_an_axis_that_was_not_varied_is_none_not_zero():
@@ -237,3 +237,25 @@ def test_a_single_replicate_varies_neither_axis():
     ranges = axis_ranges([_rep(None, 0, 0.10)])
     assert ranges.tree is None
     assert ranges.fold is None
+
+
+def test_axis_ranges_takes_the_worst_group_not_the_median():
+    """Regression: median-of-two cannot distinguish the axes on a 2x2 grid.
+
+    These are the real margins from `walker_walk_s0`. With a median the two axes
+    came out identical (0.008298 each), because |a-b|+|c-d| and |a-c|+|b-d| are
+    both b+c-a-d -- an algebraic identity, not a coincidence. That masked a
+    0.0165 tree-seed swing behind a comfortable-looking 0.0083 and let a
+    registered prediction read HELD when it was violated.
+    """
+    reps = [
+        _rep(None, 0, 0.016076),
+        _rep(None, 1, 0.032614),
+        _rep(0, 0, 0.028210),
+        _rep(0, 1, 0.028152),
+    ]
+    ranges = axis_ranges(reps)
+    assert ranges.tree == pytest.approx(0.016538, abs=1e-6)
+    assert ranges.fold == pytest.approx(0.012134, abs=1e-6)
+    # The defect being guarded against: these must NOT be equal.
+    assert ranges.tree != pytest.approx(ranges.fold, abs=1e-9)

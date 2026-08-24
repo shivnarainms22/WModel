@@ -60,7 +60,8 @@ denoising variance). Both were implemented here independently.
 > fold assignment: on `walker/walk` the margin reaches **−0.0024** under some
 > partitions, so the ensemble wins there. See §2.5. The honest count under that
 > criterion is **9 of 10, possibly 8**, and the tasks at risk are exactly the
-> near-chance ones.
+> near-chance ones. The instability traces to a scikit-learn default —
+> `early_stopping="auto"` — not to the detector's design.
 
 Every one of the eight methods in §1 designs an **unsupervised** uncertainty signal,
 and the reported motivation for staying label-free is the cost of annotating
@@ -207,10 +208,35 @@ detection is near chance the advantage is inside the estimator's own noise. That
 the same structure as Finding 4's rank correlation, now with an error bar on it.
 
 `hopper/hop` and `finger/spin` are n=1 and have not been gridded, so 8-vs-9 of 10 is
-open. **The cheapest remedy is not more world-model seeds:** `W` comes from fold
-assignment at `n_folds=5` over 1000 rollouts, so each fold's model sees only 800.
-Raising `n_folds` is pure CPU and shrinks `W` directly — untested, and it would change
-the published detector.
+open.
+
+**Where the instability comes from: a scikit-learn default, not the fold count.**
+Decomposing the 2x2 grid on `walker_walk_s0` (margins, `(fold_seed, tree_seed)`):
+
+| | `tree_seed=0` | `tree_seed=1` |
+|---|---|---|
+| `fold_seed=None` | 0.016076 | **0.032614** |
+| `fold_seed=0` | 0.028210 | 0.028152 |
+
+Holding the fold assignment at its published value, **flipping the tree seed doubles
+the margin.** Holding it at 0, the same flip changes nothing (0.00006). Registered
+prediction **P1 — "tree-seed range < 0.01" — is violated**: the range reaches 0.0165.
+
+Per §0.3 of the design spec, `random_state` reaches this estimator through exactly one
+path: the train/validation split that `early_stopping="auto"` creates once
+`n_samples > 10_000`. Production folds train on ~40,000 rows, so early stopping is
+always active and halts around 50 of `max_iter=200`. **The volatility is therefore a
+library default deciding where to stop, not the trees and not the fold count.** The
+direct remedy is to fix that — pin `early_stopping` and choose `max_iter` explicitly —
+which is cheaper than more folds and much cheaper than more world-model seeds. It would
+change the published detector, so it needs re-reporting.
+
+**Two levels per axis cannot apportion this.** The interaction (0.0165 vs 0.00006 for
+the same tree flip) is far larger than either main effect, so these numbers say "this
+axis can move the margin by at least X", never "this axis contributes X". A statistic
+that averaged the two groups reported the axes as *identical* to four decimals — an
+algebraic artefact of the 2x2 design (`|a-b|+|c-d|` and `|a-c|+|b-d|` are both
+`b+c-a-d`), which is why the worst group is reported instead.
 
 Reproduce with `scripts/stability.py` and `scripts/stability_report.py`; see
 `scripts/stability_job.sh` for the CPU job.
