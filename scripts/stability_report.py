@@ -130,14 +130,29 @@ def main(argv: list[str] | None = None) -> int:
 
     # ---- 2. per-run margins -------------------------------------------------
     print("\n== margin at the reference cell (supervised_lead - best deployable) ==")
-    print(f"{'run':32}{'seed':>5}{'margin':>10}{'W(d)':>10}  best competitor")
+    print(f"{'run':32}{'seed':>5}{'margin':>10}{'min':>10}{'W(d)':>10}  best competitor")
+    losers = []
     for rec in records:
         margins = rec["margins"]
         spread = f"{fitting_range(margins):.4f}" if len(margins) > 1 else "--"
-        print(f"{rec['run']:32}{rec['seed']:>5}{margins[0]:>10.4f}{spread:>10}  {rec['best']}")
+        worst = min(margins)
+        # The pre-registered criterion is on the MINIMUM across the grid, not on
+        # the reference fit, so the minimum is the number that decides a win. A
+        # table showing only the reference margin hides which run actually failed.
+        flag = "" if worst > 0 else "  <-- FAILS criterion"
+        if worst <= 0:
+            losers.append(rec["run"])
+        print(
+            f"{rec['run']:32}{rec['seed']:>5}{margins[0]:>10.4f}{worst:>10.4f}"
+            f"{spread:>10}  {rec['best']}{flag}"
+        )
 
-    wins = sum(1 for r in records if min(r["margins"]) > 0)
+    wins = len(records) - len(losers)
     print(f"\nwins (margin > 0 across every replicate present): {wins}/{len(records)} runs")
+    if losers:
+        print("runs whose win does NOT survive every fitting choice:")
+        for run in losers:
+            print(f"  {run}")
 
     # ---- 3. the two-level budget -------------------------------------------
     print("\n== two-level budget, per task ==")
