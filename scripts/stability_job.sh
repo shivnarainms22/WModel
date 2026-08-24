@@ -19,7 +19,9 @@
 #   TREE_SEEDS  comma list of ints                            (default 0,1,2,3)
 #   LEAD_TIME   lead time to evaluate at                      (default 5)
 #   OUT_NAME    output filename per run dir                   (default stability.json)
-#   RUN_GLOB    which run dirs to sweep                       (default gate_*)
+#   RUN_GLOB    which run dirs to sweep, space-separated      (default gate_*)
+#               e.g. RUN_GLOB='gate_finger_spin_s* gate_hopper_hop_s*'
+#               NOT a brace list -- see the expansion note below.
 
 #SBATCH --partition=short
 #SBATCH --job-name=wmfd-stability
@@ -116,9 +118,24 @@ echo
 # different competitor set -- spec section 10). It also picks up new seed
 # replicates automatically, which is how the world-model-seed axis is meant to
 # land: as more run dirs, with no change here.
+# RUN_GLOB may hold SEVERAL space-separated patterns. A brace list will NOT work
+# here -- brace expansion happens before parameter expansion, so `{a,b}` inside a
+# variable is never expanded and the pattern matches nothing. Space-separated
+# patterns do work, because word splitting and pathname expansion both happen
+# after the variable is substituted.
+# `read -a` splits on whitespace WITHOUT pathname expansion. Iterating an
+# unquoted ${RUN_GLOB} instead is a trap: with nullglob already enabled the
+# pattern glob-expands against the CWD, matches nothing there, and is removed
+# from the word list entirely -- so RUN_DIRS comes out empty for every value of
+# RUN_GLOB, including the default, and the job aborts claiming no run dirs exist.
+read -r -a _pats <<< "${RUN_GLOB}"
 shopt -s nullglob
-RUN_DIRS=("${RUNS}"/${RUN_GLOB})
+RUN_DIRS=()
+for _pat in "${_pats[@]}"; do
+    RUN_DIRS+=("${RUNS}"/${_pat})
+done
 shopt -u nullglob
+unset _pat _pats
 
 if [[ ${#RUN_DIRS[@]} -eq 0 ]]; then
     echo "FATAL: no ${RUN_GLOB} run dirs under ${RUNS}. Nothing to score." >&2
