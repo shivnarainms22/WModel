@@ -104,10 +104,18 @@ read -r -a _pats <<< "${RUN_GLOB}"
 shopt -s nullglob
 RUN_DIRS=()
 for _pat in "${_pats[@]}"; do
-    RUN_DIRS+=("${RUNS}"/${_pat})
+    _matched=("${RUNS}"/${_pat})
+    # nullglob drops a non-matching pattern silently, so the job would sweep a
+    # subset and still report success. Fail loudly.
+    if [[ ${#_matched[@]} -eq 0 ]]; then
+        shopt -u nullglob
+        echo "FATAL: pattern '${_pat}' matched no run dir under ${RUNS}." >&2
+        exit 1
+    fi
+    RUN_DIRS+=("${_matched[@]}")
 done
 shopt -u nullglob
-unset _pat _pats
+unset _pat _pats _matched
 
 if [[ ${#RUN_DIRS[@]} -eq 0 ]]; then
     echo "FATAL: no ${RUN_GLOB} run dirs under ${RUNS}. Nothing to do." >&2
