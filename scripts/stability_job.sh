@@ -46,6 +46,10 @@ mkdir -p "${SCRATCH}/WModel/logs"
 FOLD_SEEDS="${FOLD_SEEDS:-none,0,1,2}"
 TREE_SEEDS="${TREE_SEEDS:-0,1,2,3}"
 LEAD_TIME="${LEAD_TIME:-5}"
+# Both the skip-check and --out key on this, so a reference-only pass
+# (OUT_NAME=stability_ref.json) does not make a later grid pass skip every run
+# dir as "already done". Two different sweeps must not compete for one filename.
+OUT_NAME="${OUT_NAME:-stability.json}"
 
 echo "=== stability sweep | job ${SLURM_JOB_ID:-local} | $(date) ==="
 echo "  node       : $(hostname)"
@@ -53,6 +57,7 @@ echo "  runs root  : ${RUNS}"
 echo "  fold_seeds : ${FOLD_SEEDS}"
 echo "  tree_seeds : ${TREE_SEEDS}"
 echo "  lead_time  : ${LEAD_TIME}"
+echo "  out_name   : ${OUT_NAME}"
 echo
 
 # ---------- environment ----------
@@ -121,8 +126,8 @@ FAILED=0
 for RUN_DIR in "${RUN_DIRS[@]}"; do
     NAME="$(basename "${RUN_DIR}")"
 
-    if [[ -f "${RUN_DIR}/stability.json" ]]; then
-        echo "[skip] ${NAME} -- stability.json already present"
+    if [[ -f "${RUN_DIR}/${OUT_NAME}" ]]; then
+        echo "[skip] ${NAME} -- ${OUT_NAME} already present"
         SKIPPED=$((SKIPPED + 1))
         continue
     fi
@@ -138,7 +143,8 @@ for RUN_DIR in "${RUN_DIRS[@]}"; do
     if python -u scripts/stability.py "${RUN_DIR}" \
         --fold-seeds "${FOLD_SEEDS}" \
         --tree-seeds "${TREE_SEEDS}" \
-        --lead-time "${LEAD_TIME}"; then
+        --lead-time "${LEAD_TIME}" \
+        --out "${RUN_DIR}/${OUT_NAME}"; then
         DONE=$((DONE + 1))
     else
         STATUS=$?
