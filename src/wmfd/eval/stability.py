@@ -145,9 +145,14 @@ class TwoLevelBudget:
     across-seed variance" when what actually happened is that across-seed
     variance was never measured -- those are different claims and must not be
     conflated.
+
+    `fitting_range` is likewise `None` when no seed carries more than one
+    replicate -- a reference-only pass, where the fit was never varied. Zero
+    there would read as "the fit does not move" rather than "the fit was not
+    varied", which is the same conflation one level down.
     """
 
-    fitting_range: float
+    fitting_range: float | None
     seed_range: float | None
     fitting_dominates: bool | None
 
@@ -167,8 +172,14 @@ def two_level_budget(margins_by_seed: dict[int, Sequence[float]]) -> TwoLevelBud
     if not margins_by_seed:
         raise ValueError("margins_by_seed must not be empty")
 
-    within_seed_ranges = [fitting_range(margins) for margins in margins_by_seed.values()]
-    fit_range = float(np.median(within_seed_ranges))
+    # A reference-only pass holds exactly one replicate per seed, so there is no
+    # within-seed range to take. Skip those seeds rather than letting
+    # `fitting_range` raise, and report None when none of them qualify: the fit
+    # was not varied, which is not the same as a fit that does not move.
+    within_seed_ranges = [
+        fitting_range(margins) for margins in margins_by_seed.values() if len(margins) > 1
+    ]
+    fit_range = float(np.median(within_seed_ranges)) if within_seed_ranges else None
 
     if len(margins_by_seed) < 2:
         return TwoLevelBudget(fitting_range=fit_range, seed_range=None, fitting_dominates=None)
@@ -178,5 +189,6 @@ def two_level_budget(margins_by_seed: dict[int, Sequence[float]]) -> TwoLevelBud
     return TwoLevelBudget(
         fitting_range=fit_range,
         seed_range=seed_spread,
-        fitting_dominates=fit_range >= seed_spread,
+        # P3 is unanswerable without a fitting range to compare against.
+        fitting_dominates=None if fit_range is None else fit_range >= seed_spread,
     )

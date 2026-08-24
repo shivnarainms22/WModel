@@ -1,0 +1,155 @@
+"""Aggregate the stability sweep: N4b, the across-seed range, and the budget.
+
+Reads one `stability*.json` per run dir and reports three things:
+
+1. **N4b** -- does the reference refit reproduce the `auroc_ci_low` already stored
+   in `results/<run>.json`? If it does not, the refit is not reproducing the
+   published number and every margin below is measuring something else. That
+   check gates believing any of the rest, so it is printed first and loudest.
+2. **A(t)**, the across-seed range of the margin, for tasks with more than one
+   seed. This is the denominator of the two-level budget and needs only the
+   reference replicate, which is why it is available from a 1-replicate pass.
+3. **W(d)** and the budget, but only where a run actually holds more than one
+   replicate. A single-replicate pass reports `--` rather than `0.0`: a range of
+   zero would read as "no fitting variance" when it means "not measured".
+
+Reads only JSON. No traces, no models, no GPU.
+"""
+
+import argparse
+import json
+import math
+import re
+from collections import defaultdict
+from pathlib import Path
+
+from wmfd.eval.stability import fitting_range, two_level_budget
+
+REPO = Path(__file__).resolve().parent.parent
+
+#: Refit-vs-stored agreement tighter than this is treated as reproduction. Not
+#: zero: the stored number came from a different process on a different machine,
+#: and HistGradientBoosting's exact output is not portable across builds (see
+#: spec 0.3). A real partition or feature change moves AUROC far more than this.
+N4B_TOLERANCE = 1e-6
+
+
+def _task_of(run_name: str) -> str:
+    return re.sub(r"_s\d+$", "", run_name)
+
+
+def _stored_ci_low(run_name: str, cell: dict) -> float | None:
+    """The published `supervised_lead` lower bound at the same cell, if mirrored."""
+    path = REPO / "results" / f"{run_name}.json"
+    if not path.exists():
+        return None
+    rows = json.loads(path.read_text(encoding="utf-8"))["results"]
+    for row in rows:
+        if (
+            row["detector"] == "supervised_lead"
+            and row["lead_time"] == cell["lead_time"]
+            and math.isclose(row["tau"], cell["tau"], rel_tol=1e-12, abs_tol=1e-12)
+        ):
+            return float(row["auroc_ci_low"])
+    return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("runs_root", type=Path, help="directory holding gate_* run dirs")
+    parser.add_argument(
+        "--name",
+        default="stability_ref.json",
+        help="filename to read in each run dir (default: stability_ref.json)",
+    )
+    args = parser.parse_args(argv)
+
+    paths = sorted(args.runs_root.glob(f"gate_*/{args.name}"))
+    if not paths:
+        print(f"no {args.name} under {args.runs_root}/gate_*")
+        return 1
+
+    records = []
+    for path in paths:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        run = path.parent.name
+        cell = payload["reference_cell"]
+        replicates = payload["replicates"]
+        records.append(
+            {
+                "run": run,
+                "task": _task_of(run),
+                "seed": payload["seed"],
+                "cell": cell,
+                "margins": [r["margin"] for r in replicates],
+                "ref_ci_low": replicates[0]["auroc_ci_low"],
+                "stored": _stored_ci_low(run, cell),
+                "best": payload["competitor_best"]["detector"],
+            }
+        )
+
+    # ---- 1. N4b, first because everything else depends on it ----------------
+    print("== N4b: does the reference refit reproduce the published number? ==")
+    print(f"{'run':32}{'refit':>10}{'stored':>10}{'delta':>12}")
+    mismatched, unmirrored = [], []
+    for rec in records:
+        if rec["stored"] is None:
+            unmirrored.append(rec["run"])
+            print(f"{rec['run']:32}{rec['ref_ci_low']:>10.5f}{'--':>10}{'no mirror':>12}")
+            continue
+        delta = rec["ref_ci_low"] - rec["stored"]
+        if abs(delta) > N4B_TOLERANCE:
+            mismatched.append((rec["run"], delta))
+        print(f"{rec['run']:32}{rec['ref_ci_low']:>10.5f}{rec['stored']:>10.5f}{delta:>+12.2e}")
+
+    print()
+    if mismatched:
+        print(f"!! {len(mismatched)} of {len(records)} runs DISAGREE beyond {N4B_TOLERANCE:g}")
+        print("!! The refit is not reproducing the published numbers. Every margin")
+        print("!! below is then measuring something other than what results/ holds.")
+        print("!! Diagnose before reporting anything downstream.")
+    else:
+        checked = len(records) - len(unmirrored)
+        print(f"OK: all {checked} mirrored runs reproduce within {N4B_TOLERANCE:g}")
+    if unmirrored:
+        print(f"   ({len(unmirrored)} run(s) not mirrored into results/: {', '.join(unmirrored)})")
+
+    # ---- 2. per-run margins -------------------------------------------------
+    print("\n== margin at the reference cell (supervised_lead - best deployable) ==")
+    print(f"{'run':32}{'seed':>5}{'margin':>10}{'W(d)':>10}  best competitor")
+    for rec in records:
+        margins = rec["margins"]
+        spread = f"{fitting_range(margins):.4f}" if len(margins) > 1 else "--"
+        print(f"{rec['run']:32}{rec['seed']:>5}{margins[0]:>10.4f}{spread:>10}  {rec['best']}")
+
+    wins = sum(1 for r in records if min(r["margins"]) > 0)
+    print(f"\nwins (margin > 0 across every replicate present): {wins}/{len(records)} runs")
+
+    # ---- 3. the two-level budget -------------------------------------------
+    print("\n== two-level budget, per task ==")
+    by_task: dict[str, dict[int, list[float]]] = defaultdict(dict)
+    for rec in records:
+        by_task[rec["task"]][rec["seed"]] = rec["margins"]
+
+    print(f"{'task':28}{'n_seeds':>8}{'A(t)':>10}{'W_med':>10}  verdict")
+    for task, margins_by_seed in sorted(by_task.items()):
+        budget = two_level_budget(margins_by_seed)
+        a = "--" if budget.seed_range is None else f"{budget.seed_range:.4f}"
+        w = "--" if budget.fitting_range is None else f"{budget.fitting_range:.4f}"
+        if budget.fitting_dominates is None:
+            verdict = "not measurable yet"
+        elif budget.fitting_dominates:
+            verdict = "FITTING DOMINATES -- n=3 spread is contaminated"
+        else:
+            verdict = "seed spread dominates -- replication is the constraint"
+        print(f"{task:28}{len(margins_by_seed):>8}{a:>10}{w:>10}  {verdict}")
+
+    print(
+        "\nA tight fitting interval is not evidence the headline is robust. It is a\n"
+        "precondition for attributing spread to anything else."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

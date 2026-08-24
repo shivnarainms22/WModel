@@ -173,3 +173,29 @@ def test_a_single_seed_task_reports_no_seed_range():
     # Six of ten tasks are n=1, so the single-seed branch is the common path, not
     # an edge case: its fitting range has to be right, not merely present.
     assert budget.fitting_range == pytest.approx(0.03)
+
+
+def test_a_reference_only_pass_reports_no_fitting_range():
+    """One replicate per seed: the fit was never varied.
+
+    Reporting 0.0 would read as "the fit does not move" when nothing about the
+    fit was varied at all -- the same conflation the seed_range None guards
+    against, one level down. P3 is unanswerable here, so fitting_dominates is
+    None even though there are three seeds to compare.
+    """
+    budget = two_level_budget({0: [0.10], 1: [0.20], 2: [0.15]})
+    assert budget.fitting_range is None
+    assert budget.seed_range == pytest.approx(0.10)
+    assert budget.fitting_dominates is None
+
+
+def test_a_mixed_pass_uses_only_the_seeds_that_have_a_grid():
+    """A resumed sweep can leave some seeds at one replicate and others at more.
+
+    The median must be taken over the seeds that actually carry a grid, not over
+    a zero injected for the ones that do not.
+    """
+    budget = two_level_budget({0: [0.10, 0.14], 1: [0.20], 2: [0.15, 0.17]})
+    assert budget.fitting_range == pytest.approx(0.03)
+    assert budget.seed_range == pytest.approx(0.10)
+    assert budget.fitting_dominates is False
