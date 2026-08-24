@@ -26,11 +26,15 @@ COSTS = {
 }
 
 
-def _row(detector, *, tau, k, ci_low, n_pairs=10_000, n_positive=200):
+def _row(detector, *, tau, k, ci_low, n_pairs=10_000, n_positive=200, costs=COSTS):
+    # `costs` is a parameter rather than a straight `COSTS` lookup so that a test
+    # needing a detector this table does not price can pass its own mapping.
+    # Mutating the shared dict instead would couple test modules through import
+    # order, and the resulting failure would surface far from its cause.
     auroc = ci_low if np.isnan(ci_low) else min(1.0, ci_low + 0.05)
     return DetectorResult(
         detector=detector,
-        relative_cost=COSTS[detector],
+        relative_cost=costs[detector],
         tau=tau,
         lead_time=k,
         auroc=auroc,
@@ -46,12 +50,14 @@ def _row(detector, *, tau, k, ci_low, n_pairs=10_000, n_positive=200):
     )
 
 
-def _sweep(scores_by_cell, pairs_by_cell=None):
+def _sweep(scores_by_cell, pairs_by_cell=None, costs=COSTS):
     """scores_by_cell: {(tau, k): {detector: ci_low}}."""
     rows = []
     for (tau, k), scores in scores_by_cell.items():
         pairs = (pairs_by_cell or {}).get((tau, k), 10_000)
-        rows += [_row(d, tau=tau, k=k, ci_low=v, n_pairs=pairs) for d, v in scores.items()]
+        rows += [
+            _row(d, tau=tau, k=k, ci_low=v, n_pairs=pairs, costs=costs) for d, v in scores.items()
+        ]
     return rows
 
 

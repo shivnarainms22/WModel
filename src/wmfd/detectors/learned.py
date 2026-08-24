@@ -91,17 +91,25 @@ class _CrossFittedRegressor:
         n_folds: int = 5,
         lead_time: int = 0,
         max_iter: int = 200,
+        fold_seed: int | None = None,
+        tree_seed: int = 0,
     ) -> None:
         if n_folds < 2:
             raise ValueError(f"n_folds must be >= 2, got {n_folds}")
         if lead_time < 0:
             raise ValueError(f"lead_time must be >= 0, got {lead_time}")
+        if fold_seed is not None and fold_seed < 0:
+            raise ValueError(f"fold_seed must be >= 0 or None, got {fold_seed}")
+        if tree_seed < 0:
+            raise ValueError(f"tree_seed must be >= 0, got {tree_seed}")
         horizon = len(calibration[0]) if calibration else 0
         if lead_time >= horizon:
             raise ValueError(
                 f"lead_time {lead_time} leaves no labelled steps in a rollout of {horizon}"
             )
         self.lead_time = lead_time
+        self.fold_seed = fold_seed
+        self.tree_seed = tree_seed
         if len(calibration) < n_folds:
             raise ValueError(
                 f"cross-fitting needs at least {n_folds} rollouts, got {len(calibration)}"
@@ -130,9 +138,16 @@ class _CrossFittedRegressor:
         keep = slice(0, len(raw[0]) - lead_time) if lead_time else slice(None)
         targets = [d[lead_time:] if lead_time else d for d in raw]
 
-        # Folds over rollouts, assigned round-robin so every fold gets an even
-        # share regardless of ordering.
-        self._fold_of = {id(t): i % n_folds for i, t in enumerate(calibration)}
+        # Folds over rollouts, never over steps. `fold_seed=None` is the original
+        # round-robin over calibration order and is what every stored result was
+        # produced with -- a permutation seeded 0 is not the identity, so None
+        # rather than 0 is what preserves it.
+        order: Sequence[int] | np.ndarray
+        if fold_seed is None:
+            order = range(len(calibration))
+        else:
+            order = np.random.default_rng(fold_seed).permutation(len(calibration))
+        self._fold_of = {id(calibration[j]): i % n_folds for i, j in enumerate(order)}
         self._index_of = {id(t): i for i, t in enumerate(calibration)}
         self._n_folds = n_folds
 
@@ -144,7 +159,7 @@ class _CrossFittedRegressor:
                 continue
 
             model = HistGradientBoostingRegressor(
-                max_iter=max_iter, learning_rate=0.1, random_state=0
+                max_iter=max_iter, learning_rate=0.1, random_state=tree_seed
             )
             model.fit(
                 np.concatenate([features[i][keep] for i in train]),
@@ -197,9 +212,22 @@ class LearnedCeilingDetector(_CrossFittedRegressor):
     is_oracle = True
 
     def __init__(
-        self, calibration: Sequence[Trace], *, n_folds: int = 5, max_iter: int = 200
+        self,
+        calibration: Sequence[Trace],
+        *,
+        n_folds: int = 5,
+        max_iter: int = 200,
+        fold_seed: int | None = None,
+        tree_seed: int = 0,
     ) -> None:
-        super().__init__(calibration, n_folds=n_folds, lead_time=0, max_iter=max_iter)
+        super().__init__(
+            calibration,
+            n_folds=n_folds,
+            lead_time=0,
+            max_iter=max_iter,
+            fold_seed=fold_seed,
+            tree_seed=tree_seed,
+        )
 
 
 class SupervisedLeadDetector(_CrossFittedRegressor):
@@ -235,7 +263,16 @@ class SupervisedLeadDetector(_CrossFittedRegressor):
         n_folds: int = 5,
         lead_time: int = 5,
         max_iter: int = 200,
+        fold_seed: int | None = None,
+        tree_seed: int = 0,
     ) -> None:
         if lead_time < 1:
             raise ValueError(f"lead_time must be >= 1 for a lead-time detector, got {lead_time}")
-        super().__init__(calibration, n_folds=n_folds, lead_time=lead_time, max_iter=max_iter)
+        super().__init__(
+            calibration,
+            n_folds=n_folds,
+            lead_time=lead_time,
+            max_iter=max_iter,
+            fold_seed=fold_seed,
+            tree_seed=tree_seed,
+        )
