@@ -187,15 +187,32 @@ def main(argv: list[str] | None = None) -> int:
             f" {len(p1_hits)}/{len(gridded)} gridded runs"
             f"   -> {'HELD' if len(p1_hits) == len(gridded) else 'VIOLATED'}"
         )
+        # A strict `>` reports an exact tie as VIOLATED, which reads as "fold
+        # matters less" when the finding is "the two are indistinguishable" --
+        # the same misreading the `fitting_dominates` boolean produced.
+        ties = [r for r in gridded if abs(r["axes"].fold - r["axes"].tree) < TIE_BAND]
+        if len(ties) * 2 > len(gridded):
+            p2_verdict = "INDISTINGUISHABLE -- both axes move it by similar amounts"
+        elif len(p2_hits) * 2 > len(gridded):
+            p2_verdict = "HELD"
+        else:
+            p2_verdict = "VIOLATED -- the fold count is not the dominant axis"
         print(
             f"P2  fold range > tree range:"
-            f" {len(p2_hits)}/{len(gridded)} gridded runs"
-            f"   -> {'HELD' if len(p2_hits) * 2 > len(gridded) else 'VIOLATED'}"
+            f" {len(p2_hits)}/{len(gridded)} gridded runs   -> {p2_verdict}"
         )
-        print(
-            "    (P1 violated means the early-stopping split moves the fit, not\n"
-            "     that the trees are under-fit -- max_iter is never reached. See spec 0.3.)"
-        )
+        if len(p1_hits) < len(gridded):
+            print(
+                "    P1 violated: the early-stopping validation split moves the fit.\n"
+                "    It does NOT mean the trees are under-fit -- max_iter is never\n"
+                "    reached (spec 0.3). Pinning early_stopping is the direct remedy."
+            )
+        if any(len(r["replicates"]) <= 4 for r in gridded):
+            print(
+                "    NOTE: two levels per axis cannot apportion an interaction larger\n"
+                "    than either main effect. Read these as 'this axis can move the\n"
+                "    margin by at least X', not as its share of the total."
+            )
 
     # ---- 3. the two-level budget -------------------------------------------
     print("\n== two-level budget, per task ==")
