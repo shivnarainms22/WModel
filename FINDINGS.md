@@ -11,7 +11,8 @@ requires a large model.**
    tasks**, median **+0.111** AUROC, up to +0.168 — including beating a 5-member
    ensemble on the three tasks where the ensemble led, at **1/96,500th** its
    attributable cost. The field declines these labels to avoid annotation cost; a
-   simulator supplies them for nothing.
+   simulator supplies them for nothing. *(**9 of 10** once the win is required to
+   survive every arbitrary fitting choice, not just the published one — §2.5.)*
 2. **Cost accounting that ignores training understates an ensemble by 193×**, which
    reverses the only task where ensembles appeared to win.
 3. **Among the published-style detectors, cheap ones win 3 of the 4 core tasks** — and
@@ -55,13 +56,11 @@ denoising variance). Both were implemented here independently.
 
 ## 2. Finding 1 — a 0.01-cost supervised detector beats every published-style method on 10 of 10 tasks
 
-> **Qualified 2026-08-24.** The 10 of 10 holds at the fit that was published. It does
-> **not** hold under a stricter criterion that requires the win to survive an arbitrary
-> fold assignment: on `walker/walk` the margin reaches **−0.0024** under some
-> partitions, so the ensemble wins there. See §2.5. The honest count under that
-> criterion is **9 of 10, possibly 8**, and the tasks at risk are exactly the
-> near-chance ones. The instability traces to a scikit-learn default —
-> `early_stopping="auto"` — not to the detector's design.
+> **Qualified 2026-08-24.** The 10 of 10 holds at the fit that was published. Under a
+> stricter criterion — the win must survive *every* combination of two arbitrary
+> fitting choices — the count is **9 of 10**. `walker/walk` is the single failure: its
+> margin reaches **−0.0032**, so the ensemble wins there under some partitions.
+> Measured over 16 refits per run across all 18 run dirs; see §2.5.
 
 Every one of the eight methods in §1 designs an **unsupervised** uncertainty signal,
 and the reported motivation for staying label-free is the cost of annotating
@@ -179,64 +178,54 @@ minus the best non-oracle competitor's. The subtrahend is constant across refits
 every competitor is deterministic given the traces — so the comparison is paired and
 only the target moves.
 
-Measured on `walker/walk`, the tightest case, over a 2x2 grid of the two seeds:
+Measured over **16 refits per run** (4 fold assignments x 4 tree seeds) on all 18 DMC
+run dirs. The two-level budget, per task:
 
-| run | margin (published fit) | min over grid | fitting range `W` |
-|---|---|---|---|
-| `walker_walk_s0` | 0.0161 | 0.0161 | 0.0165 |
-| `walker_walk_s1` | 0.0234 | 0.0100 | 0.0133 |
-| `walker_walk_s2` | 0.0077 | **−0.0024** | 0.0144 |
+| task | n seeds | `A` across-seed | `W` fitting | `W/A` | reading |
+|---|---|---|---|---|---|
+| cartpole/swingup | 3 | 0.0992 | 0.0038 | **0.04** | seed spread dominates |
+| cartpole/balance | 3 | 0.0220 | 0.0050 | **0.23** | seed spread dominates |
+| cheetah/run | 3 | 0.0469 | 0.0183 | **0.39** | comparable; partly refit noise |
+| walker/walk | 3 | 0.0157 | 0.0167 | **1.07** | contaminated |
 
-Three things follow.
+**On three of the four replicated tasks the n=3 range means what it claims.** The
+contamination is specific to `walker/walk`, where refit noise slightly *exceeds* the
+across-seed spread, so its replication range is not measuring the world-model seed at
+all. Registered prediction **P3** (`W < A` on all four) is therefore **violated**, by
+that task alone.
 
-**The win is not robust on this task.** `s2` goes negative: under some fold
-assignments a 5x ensemble beats the supervised detector. The published fit is not
-cherry-picked — on `s0` the published margin *equals its own minimum* — it is simply
-one draw from a wide distribution.
+**The win survives on 9 of 10 tasks.** Only `walker_walk_s2` goes negative
+(min **−0.0032**), so under some fold assignments a 5x ensemble beats the supervised
+detector there. Both near-chance tasks I expected to fail did not: `hopper/hop` holds
+at min 0.0150 and `finger/spin` at 0.0251. The published fit is not cherry-picked — on
+several runs the published margin *equals its own minimum* — it is one draw from a wide
+distribution.
 
-**The n=3 replication on this task is contaminated.** Fitting range `W_med = 0.0144`
-against across-seed range `A = 0.0157`, a ratio of **0.92**. Roughly half of what the
-seed-aggregate reports as replication spread for this task is refit noise. A boolean
-"does fitting dominate" test is useless at that ratio; report the ratio.
+**The pattern still sharpens Finding 1 rather than weakening it.** The three tasks where
+`ensemble_disagreement` is the best deployable competitor — `finger/spin` 0.0358,
+`walker/walk` ~0.0157, `hopper/hop` 0.0150 — remain the three smallest margins, and
+they are the near-chance tasks. Where detection works the margin is 0.10–0.26 against
+`W` of 0.003–0.03, comfortably robust. Where detection is near chance the advantage is
+the size of the estimator's own noise. Same structure as Finding 4's rank correlation,
+now with an error bar.
 
-**The pattern is structural, and it sharpens Finding 1 rather than weakening it.** The
-three tasks where `ensemble_disagreement` is the best deployable competitor —
-`finger/spin` 0.0358, `walker/walk` ~0.0157, `hopper/hop` 0.0150 — are the three
-smallest margins, and `W ≈ 0.014` is the size of the smallest two. Where detection
-works the margin is 0.10–0.26, seven to eighteen times `W`, and solidly robust. Where
-detection is near chance the advantage is inside the estimator's own noise. That is
-the same structure as Finding 4's rank correlation, now with an error bar on it.
+**Both arbitrary choices move the result, with fold assignment slightly ahead.**
+Across 18 runs, the fold-assignment range exceeds the tree-seed range on **12**, so
+registered prediction **P2 holds**. But **P1 is violated**: only 8 of 18 runs keep the
+tree-seed range under 0.01. Per §0.3 of the design spec, `random_state` reaches this
+estimator through exactly one path — the train/validation split that
+`early_stopping="auto"` creates above 10,000 rows, always active here at ~40,000 rows
+per fold, halting near 50 of `max_iter=200`. So there are two independent remedies,
+both pure CPU: raise `n_folds`, and pin `early_stopping` with an explicit `max_iter`.
+Either changes the published detector and needs re-reporting.
 
-`hopper/hop` and `finger/spin` are n=1 and have not been gridded, so 8-vs-9 of 10 is
-open.
+> An earlier 2x2 grid on `walker/walk` alone suggested the tree seed dominated and the
+> fold count did not matter. The full 4-level grid reverses that. A two-level design
+> cannot apportion an interaction larger than either main effect, and this is what that
+> failure looks like in practice.
 
-**Where the instability comes from: a scikit-learn default, not the fold count.**
-Decomposing the 2x2 grid on `walker_walk_s0` (margins, `(fold_seed, tree_seed)`):
-
-| | `tree_seed=0` | `tree_seed=1` |
-|---|---|---|
-| `fold_seed=None` | 0.016076 | **0.032614** |
-| `fold_seed=0` | 0.028210 | 0.028152 |
-
-Holding the fold assignment at its published value, **flipping the tree seed doubles
-the margin.** Holding it at 0, the same flip changes nothing (0.00006). Registered
-prediction **P1 — "tree-seed range < 0.01" — is violated**: the range reaches 0.0165.
-
-Per §0.3 of the design spec, `random_state` reaches this estimator through exactly one
-path: the train/validation split that `early_stopping="auto"` creates once
-`n_samples > 10_000`. Production folds train on ~40,000 rows, so early stopping is
-always active and halts around 50 of `max_iter=200`. **The volatility is therefore a
-library default deciding where to stop, not the trees and not the fold count.** The
-direct remedy is to fix that — pin `early_stopping` and choose `max_iter` explicitly —
-which is cheaper than more folds and much cheaper than more world-model seeds. It would
-change the published detector, so it needs re-reporting.
-
-**Two levels per axis cannot apportion this.** The interaction (0.0165 vs 0.00006 for
-the same tree flip) is far larger than either main effect, so these numbers say "this
-axis can move the margin by at least X", never "this axis contributes X". A statistic
-that averaged the two groups reported the axes as *identical* to four decimals — an
-algebraic artefact of the 2x2 design (`|a-b|+|c-d|` and `|a-c|+|b-d|` are both
-`b+c-a-d`), which is why the worst group is reported instead.
+Registered predictions: **P1 violated, P2 held, P3 violated, P4 held** (P4 asked that
+at least 7 of the claimed wins survive; 9 did).
 
 Reproduce with `scripts/stability.py` and `scripts/stability_report.py`; see
 `scripts/stability_job.sh` for the CPU job.
@@ -423,9 +412,11 @@ Stated plainly because they bound every claim above.
   `compare.py`'s seed aggregate silently reported `n_seeds=1` for the headline detector
   even where three runs existed. Those eight run dirs need a rescore. Replication on
   the six n=1 tasks is still the single most valuable follow-up.
-- **On `walker/walk` the fitting noise is the size of the across-seed spread**
-  (ratio 0.92, §2.5), so that task's replication range is roughly half refit noise. The
-  same is likely true of `hopper/hop`, which is n=1 and ungridded.
+- **On `walker/walk` the fitting noise slightly exceeds the across-seed spread**
+  (`W/A` = 1.07, §2.5), so that task's replication range is not measuring the
+  world-model seed. The other three replicated tasks are fine (0.04–0.39). Every one of
+  the ten tasks now has a fitting range; the six at n=1 still have no across-seed range
+  to compare it against.
 - **The supervised detector needs a simulator** to produce offline training labels.
   The unsupervised methods do not. It is trained and evaluated at the same lead
   time (k=5), which is a design choice rather than an advantage, but it does mean
