@@ -15,8 +15,22 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
 fi
 
 module load anaconda3/2024.06
-source "$(conda info --base)/etc/profile.d/conda.sh"
-conda activate wmfd
+
+# `conda info --base` returns empty when conda is not yet callable after the
+# module load, and the unguarded form then sourced "/etc/profile.d/conda.sh",
+# printing a bash "No such file" plus a CondaError on every single invocation
+# before the PATH export below silently rescued things. The env worked by
+# accident, and two scary-looking lines of noise appeared every time -- which is
+# exactly how a real env failure would have gone unnoticed. Guarded, and quiet
+# when it does not apply: the health check at the bottom is what decides.
+_conda_base="$(conda info --base 2>/dev/null || true)"
+if [[ -n "${_conda_base}" && -f "${_conda_base}/etc/profile.d/conda.sh" ]]; then
+    source "${_conda_base}/etc/profile.d/conda.sh"
+    conda activate wmfd
+else
+    echo "note: conda activate unavailable; relying on the PATH export below."
+fi
+unset _conda_base
 
 # `module load anaconda` prepends base conda, which can shadow the env EVEN
 # AFTER conda activate. Learned on DiffMamba; make the interpreter explicit
