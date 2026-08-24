@@ -23,7 +23,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from wmfd.eval.stability import fitting_range, two_level_budget
+from wmfd.eval.stability import axis_ranges, fitting_range, two_level_budget
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -32,6 +32,10 @@ REPO = Path(__file__).resolve().parent.parent
 #: and HistGradientBoosting's exact output is not portable across builds (see
 #: spec 0.3). A real partition or feature change moves AUROC far more than this.
 N4B_TOLERANCE = 1e-6
+
+#: P1's registered threshold: a tree-seed range below this is "does not move the
+#: headline". Registered before any of this was measured, so it is not tuned.
+P1_THRESHOLD = 0.01
 
 
 def _task_of(run_name: str) -> str:
@@ -92,6 +96,7 @@ def main(argv: list[str] | None = None) -> int:
                 "seed": payload["seed"],
                 "cell": cell,
                 "margins": [r["margin"] for r in replicates],
+                "replicates": replicates,
                 "ref_ci_low": replicates[0]["auroc_ci_low"],
                 "stored": stored,
                 "why": why,
@@ -130,7 +135,10 @@ def main(argv: list[str] | None = None) -> int:
 
     # ---- 2. per-run margins -------------------------------------------------
     print("\n== margin at the reference cell (supervised_lead - best deployable) ==")
-    print(f"{'run':32}{'seed':>5}{'margin':>10}{'min':>10}{'W(d)':>10}  best competitor")
+    print(
+        f"{'run':30}{'seed':>5}{'margin':>9}{'min':>9}{'W(d)':>9}"
+        f"{'tree':>9}{'fold':>9}  best competitor"
+    )
     losers = []
     for rec in records:
         margins = rec["margins"]
@@ -142,9 +150,13 @@ def main(argv: list[str] | None = None) -> int:
         flag = "" if worst > 0 else "  <-- FAILS criterion"
         if worst <= 0:
             losers.append(rec["run"])
+        ax = axis_ranges(rec["replicates"])
+        rec["axes"] = ax
+        tree = "--" if ax.tree is None else f"{ax.tree:.4f}"
+        fold = "--" if ax.fold is None else f"{ax.fold:.4f}"
         print(
-            f"{rec['run']:32}{rec['seed']:>5}{margins[0]:>10.4f}{worst:>10.4f}"
-            f"{spread:>10}  {rec['best']}{flag}"
+            f"{rec['run']:30}{rec['seed']:>5}{margins[0]:>9.4f}{worst:>9.4f}"
+            f"{spread:>9}{tree:>9}{fold:>9}  {rec['best']}{flag}"
         )
 
     wins = len(records) - len(losers)
@@ -153,6 +165,32 @@ def main(argv: list[str] | None = None) -> int:
         print("runs whose win does NOT survive every fitting choice:")
         for run in losers:
             print(f"  {run}")
+
+    # ---- registered predictions P1 and P2 -----------------------------------
+    # These are about the two axes SEPARATELY, so the pooled W(d) above cannot
+    # answer them. Reporting only P3 and P4 because they were the convenient
+    # ones is the selective reporting the pre-registration exists to prevent.
+    gridded = [r for r in records if r["axes"].tree is not None and r["axes"].fold is not None]
+    print("\n== registered predictions on the fitting axes ==")
+    if not gridded:
+        print("P1, P2: not evaluable -- no run varies both axes")
+    else:
+        p1_hits = [r for r in gridded if r["axes"].tree < P1_THRESHOLD]
+        p2_hits = [r for r in gridded if r["axes"].fold > r["axes"].tree]
+        print(
+            f"P1  tree-seed range < {P1_THRESHOLD:g}:"
+            f" {len(p1_hits)}/{len(gridded)} gridded runs"
+            f"   -> {'HELD' if len(p1_hits) == len(gridded) else 'VIOLATED'}"
+        )
+        print(
+            f"P2  fold range > tree range:"
+            f" {len(p2_hits)}/{len(gridded)} gridded runs"
+            f"   -> {'HELD' if len(p2_hits) * 2 > len(gridded) else 'VIOLATED'}"
+        )
+        print(
+            "    (P1 violated means the early-stopping split moves the fit, not\n"
+            "     that the trees are under-fit -- max_iter is never reached. See spec 0.3.)"
+        )
 
     # ---- 3. the two-level budget -------------------------------------------
     print("\n== two-level budget, per task ==")

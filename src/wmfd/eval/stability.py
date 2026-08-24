@@ -11,7 +11,8 @@ precondition for attributing spread to anything else.
 
 import math
 import re
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -192,3 +193,46 @@ def two_level_budget(margins_by_seed: dict[int, Sequence[float]]) -> TwoLevelBud
         # P3 is unanswerable without a fitting range to compare against.
         fitting_dominates=None if fit_range is None else fit_range >= seed_spread,
     )
+
+
+@dataclass(frozen=True)
+class AxisRanges:
+    """How far each arbitrary fitting choice moves the margin, measured separately.
+
+    Registered predictions P1 and P2 are about the two axes individually, so a
+    single pooled fitting range cannot answer them -- it conflates "the tree seed
+    does nothing" with "the fold assignment does nothing", which call for
+    opposite remedies (more trees vs more folds).
+
+    Either field is `None`, never `0.0`, when that axis was not varied. An axis
+    held fixed did not fail to move; it was never asked to. This is the same
+    distinction `TwoLevelBudget` draws one level up, and it matters more here:
+    `tree_seed` is additionally a no-op below ~10,000 training rows per fold
+    (see the spec's section 0.3), so a zero would be doubly ambiguous.
+    """
+
+    tree: float | None
+    fold: float | None
+
+
+def axis_ranges(replicates: Sequence[Mapping[str, Any]]) -> AxisRanges:
+    """Split a fitting grid's spread into its tree-seed and fold-seed components.
+
+    Each axis is measured with the *other* held fixed, then the per-group ranges
+    are combined by median. Taking a range over replicates that vary both at once
+    would attribute the sum of both effects to whichever axis was inspected.
+
+    `replicates` are the dicts written into `stability.json`: each carries
+    `fold_seed`, `tree_seed` and `margin`.
+    """
+
+    def _range_holding(key: str) -> float | None:
+        groups: dict[Any, list[float]] = defaultdict(list)
+        for replicate in replicates:
+            groups[replicate[key]].append(float(replicate["margin"]))
+        spreads = [fitting_range(v) for v in groups.values() if len(v) > 1]
+        return float(np.median(spreads)) if spreads else None
+
+    # Grouping BY fold_seed holds the fold assignment fixed, so what varies
+    # inside each group is the tree seed -- and vice versa.
+    return AxisRanges(tree=_range_holding("fold_seed"), fold=_range_holding("tree_seed"))

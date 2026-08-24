@@ -5,6 +5,7 @@ from wmfd.eval.compare import Cell
 from wmfd.eval.stability import (
     SeedOrigin,
     assert_grid_is_non_vacuous,
+    axis_ranges,
     best_competitor_at_cell,
     derive_seed,
     fitting_range,
@@ -199,3 +200,40 @@ def test_a_mixed_pass_uses_only_the_seeds_that_have_a_grid():
     assert budget.fitting_range == pytest.approx(0.03)
     assert budget.seed_range == pytest.approx(0.10)
     assert budget.fitting_dominates is False
+
+
+def _rep(fold_seed, tree_seed, margin):
+    return {"fold_seed": fold_seed, "tree_seed": tree_seed, "margin": margin}
+
+
+def test_axis_ranges_measures_each_axis_with_the_other_held_fixed():
+    """A 2x2 grid. The tree axis is the spread within a fixed fold_seed."""
+    reps = [
+        _rep(None, 0, 0.100),
+        _rep(None, 1, 0.104),
+        _rep(0, 0, 0.130),
+        _rep(0, 1, 0.132),
+    ]
+    ranges = axis_ranges(reps)
+    # tree: |0.100-0.104| = 0.004 and |0.130-0.132| = 0.002 -> median 0.003
+    assert ranges.tree == pytest.approx(0.003)
+    # fold: |0.100-0.130| = 0.030 and |0.104-0.132| = 0.028 -> median 0.029
+    assert ranges.fold == pytest.approx(0.029)
+
+
+def test_an_axis_that_was_not_varied_is_none_not_zero():
+    """Holding tree_seed fixed leaves nothing to measure on that axis.
+
+    Zero would claim the tree seed does not move the fit, when in fact it was
+    never given the chance -- and below ~10k rows per fold it genuinely cannot,
+    so the two readings need to stay distinguishable.
+    """
+    ranges = axis_ranges([_rep(None, 0, 0.10), _rep(0, 0, 0.13)])
+    assert ranges.tree is None
+    assert ranges.fold == pytest.approx(0.03)
+
+
+def test_a_single_replicate_varies_neither_axis():
+    ranges = axis_ranges([_rep(None, 0, 0.10)])
+    assert ranges.tree is None
+    assert ranges.fold is None

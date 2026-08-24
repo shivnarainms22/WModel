@@ -55,6 +55,13 @@ denoising variance). Both were implemented here independently.
 
 ## 2. Finding 1 — a 0.01-cost supervised detector beats every published-style method on 10 of 10 tasks
 
+> **Qualified 2026-08-24.** The 10 of 10 holds at the fit that was published. It does
+> **not** hold under a stricter criterion that requires the win to survive an arbitrary
+> fold assignment: on `walker/walk` the margin reaches **−0.0024** under some
+> partitions, so the ensemble wins there. See §2.5. The honest count under that
+> criterion is **9 of 10, possibly 8**, and the tasks at risk are exactly the
+> near-chance ones.
+
 Every one of the eight methods in §1 designs an **unsupervised** uncertainty signal,
 and the reported motivation for staying label-free is the cost of annotating
 divergence ground truth at scale.
@@ -152,6 +159,61 @@ upper bound in the world-model detection papers I surveyed, and the grounds give
 for declining supervision are annotation costs that a simulator removes. That is a
 claim about my survey, not a proof of absence. Taking the labels beats every published-style signal on every task
 tested, at the cheapest cost tier.
+
+### 2.5 How much of Finding 1 is the fit's own randomness?
+
+**A tight fitting interval is not evidence that the headline is robust. It is a
+precondition for attributing spread to anything else.** That sentence is the point of
+this subsection and the reason it exists.
+
+`SupervisedLeadDetector`'s fit contained two arbitrary constants that nothing had ever
+varied: `random_state=0`, and a round-robin fold assignment over calibration order.
+Both are now explicit parameters (`tree_seed`, `fold_seed`) whose defaults reproduce
+every published number **bit-for-bit** — verified on the cluster against
+`results/`, delta `+0.00e+00` on all 10 mirrored runs. So what follows is a property
+of the estimator, not of a changed pipeline.
+
+Define the margin at a run's reference cell as `supervised_lead`'s `auroc_ci_low`
+minus the best non-oracle competitor's. The subtrahend is constant across refits —
+every competitor is deterministic given the traces — so the comparison is paired and
+only the target moves.
+
+Measured on `walker/walk`, the tightest case, over a 2x2 grid of the two seeds:
+
+| run | margin (published fit) | min over grid | fitting range `W` |
+|---|---|---|---|
+| `walker_walk_s0` | 0.0161 | 0.0161 | 0.0165 |
+| `walker_walk_s1` | 0.0234 | 0.0100 | 0.0133 |
+| `walker_walk_s2` | 0.0077 | **−0.0024** | 0.0144 |
+
+Three things follow.
+
+**The win is not robust on this task.** `s2` goes negative: under some fold
+assignments a 5x ensemble beats the supervised detector. The published fit is not
+cherry-picked — on `s0` the published margin *equals its own minimum* — it is simply
+one draw from a wide distribution.
+
+**The n=3 replication on this task is contaminated.** Fitting range `W_med = 0.0144`
+against across-seed range `A = 0.0157`, a ratio of **0.92**. Roughly half of what the
+seed-aggregate reports as replication spread for this task is refit noise. A boolean
+"does fitting dominate" test is useless at that ratio; report the ratio.
+
+**The pattern is structural, and it sharpens Finding 1 rather than weakening it.** The
+three tasks where `ensemble_disagreement` is the best deployable competitor —
+`finger/spin` 0.0358, `walker/walk` ~0.0157, `hopper/hop` 0.0150 — are the three
+smallest margins, and `W ≈ 0.014` is the size of the smallest two. Where detection
+works the margin is 0.10–0.26, seven to eighteen times `W`, and solidly robust. Where
+detection is near chance the advantage is inside the estimator's own noise. That is
+the same structure as Finding 4's rank correlation, now with an error bar on it.
+
+`hopper/hop` and `finger/spin` are n=1 and have not been gridded, so 8-vs-9 of 10 is
+open. **The cheapest remedy is not more world-model seeds:** `W` comes from fold
+assignment at `n_folds=5` over 1000 rollouts, so each fold's model sees only 800.
+Raising `n_folds` is pure CPU and shrinks `W` directly — untested, and it would change
+the published detector.
+
+Reproduce with `scripts/stability.py` and `scripts/stability_report.py`; see
+`scripts/stability_job.sh` for the CPU job.
 
 ## 3. Finding 2 — the cost metric is wrong
 
@@ -328,9 +390,16 @@ Stated plainly because they bound every claim above.
   across *denoising* seeds in a flow model; ours is prior-sampling variance in an
   RSSM. The defensible claim is "the analogous signal fails in our setting," not a
   refutation.
-- **Finding 1 is n=1 per task.** Ten tasks at seed 0. The supervised result has not
-  been shown to replicate across seeds, and that is the single most valuable
-  follow-up.
+- **Finding 1's replication: partly measured 2026-08-24, still incomplete.** Across-seed
+  margins now exist for the four n=3 tasks (§2.5); the other six remain n=1. Note *why*
+  it read n=1 everywhere before: the `_s1`/`_s2` files in `results/` carry seven
+  detectors and no `supervised_lead` — only the `_s0` files were re-mirrored — so
+  `compare.py`'s seed aggregate silently reported `n_seeds=1` for the headline detector
+  even where three runs existed. Those eight run dirs need a rescore. Replication on
+  the six n=1 tasks is still the single most valuable follow-up.
+- **On `walker/walk` the fitting noise is the size of the across-seed spread**
+  (ratio 0.92, §2.5), so that task's replication range is roughly half refit noise. The
+  same is likely true of `hopper/hop`, which is n=1 and ungridded.
 - **The supervised detector needs a simulator** to produce offline training labels.
   The unsupervised methods do not. It is trained and evaluated at the same lead
   time (k=5), which is a design choice rather than an advantage, but it does mean
