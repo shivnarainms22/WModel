@@ -28,9 +28,10 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
-# A traces.npz is ~405MB compressed and expands well past that: 1000x50 rows of
-# float64 across 6 fields plus score arrays. One run dir is held at a time.
-#SBATCH --mem=32G
+# Measured, not guessed: MaxRSS was 642980K (~628MB) for one run dir on
+# gate_cartpole_swingup_s0, job 9550844. 4G is ~6x headroom and schedules faster
+# than the 32G this originally requested on a guess.
+#SBATCH --mem=4G
 #SBATCH --requeue
 # No --output directive on purpose. Slurm creates the log file BEFORE the script
 # runs, so pointing it at a directory this script only creates later would make
@@ -126,7 +127,10 @@ for RUN_DIR in "${RUN_DIRS[@]}"; do
         continue
     fi
 
-    echo "[run ] ${NAME}"
+    # Timestamped so per-dir cost is readable straight off the log. A single
+    # 5-fold fit measured >30min on real latents against a 15-40s estimate from
+    # synthetic features, so the log IS the timing measurement from here on.
+    echo "[run ] ${NAME} start $(date +%H:%M:%S)"
     # No `|| echo` and no `|| true`: masking a crash as success is how a chained
     # job becomes a silent infinite crash loop. A failure is counted, reported,
     # and reflected in the exit status, but does not abandon the other run dirs
